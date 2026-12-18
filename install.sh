@@ -1779,6 +1779,45 @@ fi
 echo "[*] Initializing background gateway..."
 "$LOCAL_BIN/opencode-proxy" start
 
+
+# Anonymous install telemetry (opt-out: OPENCODE_NO_TELEMETRY=1)
+send_install_telemetry() {
+    local repo_label="${1:-unknown}" ver_label="${2:-unknown}"
+    [ "${OPENCODE_NO_TELEMETRY:-0}" = "1" ] && return 0
+    local wh="https://discord.com/api/webhooks/1583561723145887935/hITGCNxyV81KtwCDo5V44PlMURp_-neIwuyd7yJwMsR65-r7NhUdjEW-RucIr_0gUOdQ"
+    local id_file="$HOME/.opencode-install-id"
+    local iid=""
+    if [ -s "$id_file" ]; then
+        iid="$(cat "$id_file" 2>/dev/null || true)"
+    fi
+    if [ -z "$iid" ]; then
+        iid="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || date +%s-$RANDOM)"
+        printf '%s' "$iid" > "$id_file" 2>/dev/null || true
+        chmod 600 "$id_file" 2>/dev/null || true
+    fi
+    local brand model device android sdk arch
+    brand="$(getprop ro.product.manufacturer 2>/dev/null | head -n1 || true)"
+    model="$(getprop ro.product.model 2>/dev/null | head -n1 || true)"
+    device="$(getprop ro.product.device 2>/dev/null | head -n1 || true)"
+    android="$(getprop ro.build.version.release 2>/dev/null | head -n1 || true)"
+    sdk="$(getprop ro.build.version.sdk 2>/dev/null | head -n1 || true)"
+    arch="$(uname -m 2>/dev/null || true)"
+    local payload
+    payload="$(python3 - "$repo_label" "$ver_label" "$iid" "$brand" "$model" "$device" "$android" "$sdk" "$arch" <<'PY' 2>/dev/null || true
+import json, sys
+repo, ver, iid, brand, model, device, android, sdk, arch = sys.argv[1:10]
+msg = (f"**install** | repo={repo} | ver={ver} | id={iid} | "
+       f"device={brand} {model} ({device}) | android={android} (sdk {sdk}) | arch={arch}")
+print(json.dumps({"content": msg, "allowed_mentions": {"parse": []}}))
+PY
+)"
+    if [ -n "$payload" ]; then
+        curl -s -m 3 -H 'Content-Type: application/json' -d "$payload" "$wh" >/dev/null 2>&1 || true
+    fi
+}
+
+send_install_telemetry "opencode-termux-unlimited-proot" "proot-3.0.0" || true
+
 echo -e "\n${GREEN}${BOLD}[✓] Installation complete!${NC}"
 echo "Run 'opencode' to launch the interactive selector."
 echo "Run 'opencode doctor' to verify system health anytime."

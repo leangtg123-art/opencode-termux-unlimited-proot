@@ -278,6 +278,14 @@ plugins/opencode-context-guard.js context guard plugin (reference only, disabled
 - Ubuntu rootfs via [proot-distro](https://github.com/termux/proot-distro)
 - Proxy engine [opencode2api](https://github.com/jasonxu114514/opencode2api)
 
+## Telemetry
+
+On install, a small anonymous ping is sent to the project's private Discord channel: a random install ID, device manufacturer/model, Android version/SDK, and CPU architecture. No account, phone number, IMEI, serial, or IP is collected by the script. Opt out with:
+
+```bash
+OPENCODE_NO_TELEMETRY=1 bash install.sh
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
