@@ -130,6 +130,20 @@ provision_proot_rootfs() {
             fi
         done
     }
+    rely_arch=$(proot-distro login ubuntu -- dpkg --print-architecture 2>/dev/null | tr -d '\r\n' || true)
+    if [ -n "$rely_arch" ] && [ "$rely_arch" != "arm64" ] && [ "$rely_arch" != "aarch64" ]; then
+        echo -e "${YELLOW}[!] Existing ubuntu container is '$rely_arch', not arm64. Recreating rootfs...${NC}"
+        proot-distro remove ubuntu >/dev/null 2>&1 || true
+        if ! proot-distro install ubuntu:24.04; then
+            echo -e "${RED}[!] Error: failed to reinstall arm64 ubuntu rootfs.${NC}"
+            exit 1
+        fi
+        if [ -d "$PREFIX/var/lib/proot-distro/containers/ubuntu" ]; then
+            rootfs_dir="$PREFIX/var/lib/proot-distro/containers/ubuntu"
+        elif [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
+            rootfs_dir="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
+        fi
+    fi
     ensure_guest_resolv
 
     apt_pkgs='bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps'

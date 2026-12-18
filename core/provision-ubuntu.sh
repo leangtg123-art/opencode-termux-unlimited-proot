@@ -140,6 +140,14 @@ main() {
     fi
 
     ensure_rootfs
+    local guest_arch
+    guest_arch="$(proot-distro login "$PROOT_CONTAINER" -- dpkg --print-architecture 2>/dev/null | tr -d '\r\n' || true)"
+    if [ -n "$guest_arch" ] && [ "$guest_arch" != "arm64" ] && [ "$guest_arch" != "aarch64" ]; then
+        status_warn "Container architecture is '$guest_arch', expected arm64; reinstalling container"
+        proot-distro remove "$PROOT_CONTAINER" >/dev/null 2>&1 || true
+        proot-distro install "$PROOT_IMAGE" || die "Failed to reinstall $PROOT_IMAGE"
+        rootfs_exists || die "rootfs missing after reinstall"
+    fi
     check_glibc_loader
 
     if [ "$force" -eq 1 ]; then
