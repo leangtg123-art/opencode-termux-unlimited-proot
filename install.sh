@@ -93,6 +93,14 @@ provision_proot_rootfs() {
         fi
     done
 
+    # apt inside the guest needs a working resolver; seed Termux if empty
+    apt_log="$HOME/.opencode-proot/provision.log"
+    mkdir -p "$HOME/.opencode-proot"
+    if [ ! -s "$PREFIX/etc/resolv.conf" ]; then
+        mkdir -p "$PREFIX/etc"
+        printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1\n' > "$PREFIX/etc/resolv.conf"
+    fi
+
     if [ ! -d "$rootfs_dir" ]; then
         echo "[*] Installing Ubuntu 24.04 proot container..."
         if ! proot-distro install ubuntu:24.04; then
@@ -103,17 +111,43 @@ provision_proot_rootfs() {
             }
         fi
     fi
+    # proot-distro >=2 stores containers in containers/<name>; older builds used installed-rootfs/<name>
+    if [ -d "$PREFIX/var/lib/proot-distro/containers/ubuntu" ]; then
+        rootfs_dir="$PREFIX/var/lib/proot-distro/containers/ubuntu"
+    elif [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
+        rootfs_dir="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
+    fi
     if [ ! -d "$rootfs_dir" ]; then
         echo -e "${RED}[!] Error: rootfs directory missing after install: $rootfs_dir${NC}"
         exit 1
     fi
 
+    ensure_guest_resolv() {
+        local rf
+        for rf in "$PREFIX/var/lib/proot-distro/containers/ubuntu/etc/resolv.conf" "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/etc/resolv.conf"; do
+            if [ -d "$(dirname "$rf")" ] && [ ! -s "$rf" ]; then
+                cp "$PREFIX/etc/resolv.conf" "$rf" 2>/dev/null || true
+            fi
+        done
+    }
+    ensure_guest_resolv
+
+    apt_pkgs='bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps'
     if [ "$force" -eq 1 ] || [ ! -f "$marker_file" ]; then
         echo "[*] Provisioning base packages inside Ubuntu 24.04 container..."
-        if ! proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c 'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps'; then
-            echo -e "${RED}[!] Error: package provisioning failed inside Ubuntu container.${NC}"
-            exit 1
+        if ! proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c "apt-get update && apt-get install -y --no-install-recommends $apt_pkgs" >"$apt_log" 2>&1; then
+            echo -e "${YELLOW}[!] First provisioning attempt failed; refreshing DNS and retrying over IPv4...${NC}"
+            if [ ! -s "$PREFIX/etc/resolv.conf" ]; then
+                printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1\n' > "$PREFIX/etc/resolv.conf"
+            fi
+            ensure_guest_resolv
+            if ! proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c "apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends $apt_pkgs" >"$apt_log" 2>&1; then
+                echo -e "${RED}[!] Error: package provisioning failed inside Ubuntu container.${NC}"
+                tail -n 25 "$apt_log"
+                exit 1
+            fi
         fi
+        rm -f "$apt_log"
     fi
 
     local loader_out

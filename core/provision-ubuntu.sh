@@ -54,12 +54,40 @@ check_glibc_loader() {
     status_ok "Guest loader: $first_line"
 }
 
+ensure_resolv() {
+    if [ ! -s "${PREFIX}/etc/resolv.conf" ]; then
+        mkdir -p "${PREFIX}/etc"
+        printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1\n' > "${PREFIX}/etc/resolv.conf"
+    fi
+    local rf
+    for rf in "${PREFIX}/var/lib/proot-distro/containers/${PROOT_CONTAINER}/etc/resolv.conf" "${PREFIX}/var/lib/proot-distro/installed-rootfs/${PROOT_CONTAINER}/etc/resolv.conf"; do
+        if [ -d "$(dirname "$rf")" ] && [ ! -s "$rf" ]; then
+            cp "${PREFIX}/etc/resolv.conf" "$rf" 2>/dev/null || true
+        fi
+    done
+}
+
 provision_packages() {
+    ensure_resolv
+    local log_file="${MARKER_DIR}/provision.log"
+    mkdir -p "$MARKER_DIR"
+    local pkgs='bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps'
     status_info "Provisioning packages inside $PROOT_CONTAINER"
-    proot-distro login "$PROOT_CONTAINER" -- \
+    if ! proot-distro login "$PROOT_CONTAINER" -- \
         env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c \
-        'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps' \
-        || die "Package provisioning failed inside $PROOT_CONTAINER"
+        "apt-get update && apt-get install -y --no-install-recommends $pkgs" \
+        >"$log_file" 2>&1; then
+        status_warn "First provisioning attempt failed; retrying with IPv4 + fresh DNS"
+        ensure_resolv
+        if ! proot-distro login "$PROOT_CONTAINER" -- \
+            env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c \
+            "apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends $pkgs" \
+            >"$log_file" 2>&1; then
+            tail -n 25 "$log_file" >&2 || true
+            die "Package provisioning failed inside $PROOT_CONTAINER (full log: $log_file)"
+        fi
+    fi
+    rm -f "$log_file"
     status_ok "Packages provisioned"
 }
 
