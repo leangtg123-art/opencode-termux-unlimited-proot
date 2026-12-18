@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="opencode-termux">
+  <rect width="128" height="128" rx="28" fill="#0d1117"/>
+  <rect x="1" y="1" width="126" height="126" rx="27" stroke="#1f2937" stroke-width="2"/>
+  <circle cx="24" cy="24" r="4" fill="#f87171"/>
+  <circle cx="38" cy="24" r="4" fill="#fbbf24"/>
+  <circle cx="52" cy="24" r="4" fill="#34d399"/>
+  <line x1="8" y1="40" x2="120" y2="40" stroke="#1f2937" stroke-width="2"/>
+  <path d="M34 60 L52 76 L34 92" stroke="#34d399" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="62" y="84" width="30" height="8" rx="4" fill="#e5e7eb"/>
+</svg>

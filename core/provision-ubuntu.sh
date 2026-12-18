@@ -1,0 +1,132 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -euo pipefail
+
+PROOT_CONTAINER="${PROOT_CONTAINER:-ubuntu}"
+PROOT_IMAGE="${PROOT_IMAGE:-ubuntu:24.04}"
+MARKER_DIR="${MARKER_DIR:-$HOME/.opencode-proot}"
+MARKER_FILE="${MARKER_DIR}/rootfs-version"
+ROOTFS_DIR_NEW="${PREFIX:-}/var/lib/proot-distro/containers/${PROOT_CONTAINER}"
+ROOTFS_DIR_OLD="${PREFIX:-}/var/lib/proot-distro/installed-rootfs/${PROOT_CONTAINER}"
+
+status_info() { printf '[*] %s\n' "$*"; }
+status_ok() { printf '[+] %s\n' "$*"; }
+status_warn() { printf '[!] %s\n' "$*" >&2; }
+die() { printf '[!] %s\n' "$*" >&2; exit 1; }
+
+verify_termux() {
+    local prefix="${PREFIX:-}"
+    case "$prefix" in
+        *com.termux*) ;;
+        *) die "Not running in Termux: PREFIX='${prefix}' does not contain com.termux" ;;
+    esac
+    command -v proot-distro >/dev/null 2>&1 || die "proot-distro not found in PATH"
+}
+
+rootfs_exists() {
+    [ -d "$ROOTFS_DIR_NEW" ] || [ -d "$ROOTFS_DIR_OLD" ]
+}
+
+ensure_rootfs() {
+    if rootfs_exists; then
+        status_ok "Container rootfs present: $( [ -d "$ROOTFS_DIR_NEW" ] && printf '%s' "$ROOTFS_DIR_NEW" || printf '%s' "$ROOTFS_DIR_OLD" )"
+        return 0
+    fi
+    status_info "Container rootfs missing; installing $PROOT_IMAGE"
+    if ! proot-distro install "$PROOT_IMAGE"; then
+        status_warn "proot-distro install failed; retrying once"
+        proot-distro install "$PROOT_IMAGE" || die "proot-distro install $PROOT_IMAGE failed after retry"
+    fi
+    rootfs_exists || die "rootfs directory still missing after install: $ROOTFS_DIR_NEW"
+    status_ok "Installed container rootfs: $( [ -d "$ROOTFS_DIR_NEW" ] && printf '%s' "$ROOTFS_DIR_NEW" || printf '%s' "$ROOTFS_DIR_OLD" )"
+}
+
+check_glibc_loader() {
+    local output first_line
+    status_info "Checking guest dynamic loader (expect GNU libc)"
+    output="$( { proot-distro login "$PROOT_CONTAINER" -- /usr/bin/ldd --version 2>&1 || true; } | head -n1 )"
+    first_line="${output%%$'\n'*}"
+    if printf '%s\n' "$first_line" | grep -qiE 'Android|bionic'; then
+        die "Guest loader is Android/bionic, not GNU glibc: ${first_line:-<empty>}"
+    fi
+    if ! printf '%s\n' "$first_line" | grep -qiE 'GNU libc|GLIBC'; then
+        die "Guest loader is not GNU glibc: ${first_line:-<empty>}"
+    fi
+    status_ok "Guest loader: $first_line"
+}
+
+provision_packages() {
+    status_info "Provisioning packages inside $PROOT_CONTAINER"
+    proot-distro login "$PROOT_CONTAINER" -- \
+        env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c \
+        'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps' \
+        || die "Package provisioning failed inside $PROOT_CONTAINER"
+    status_ok "Packages provisioned"
+}
+
+write_marker() {
+    local ts
+    mkdir -p "$MARKER_DIR"
+    chmod 700 "$MARKER_DIR" 2>/dev/null || true
+    ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    {
+        printf '%s\n' "$PROOT_IMAGE"
+        printf '%s\n' "$ts"
+    } > "$MARKER_FILE"
+    chmod 600 "$MARKER_FILE"
+    status_ok "Wrote marker: $MARKER_FILE"
+}
+
+marker_exists() {
+    [ -f "$MARKER_FILE" ] && [ -s "$MARKER_FILE" ]
+}
+
+main() {
+    local mode="provision"
+    local force=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --check) mode="check" ;;
+            --force-reprovision) force=1 ;;
+            -h|--help)
+                printf 'Usage: %s [--check] [--force-reprovision]\n' "$(basename "$0")"
+                return 0
+                ;;
+            *) die "Unknown argument: $1" ;;
+        esac
+        shift
+    done
+
+    status_info "Verifying Termux environment"
+    verify_termux
+    status_ok "Termux environment OK (PREFIX=${PREFIX})"
+
+    if [ "$mode" = "check" ]; then
+        status_info "Check mode: verify only"
+        rootfs_exists || die "Container rootfs missing: $ROOTFS_DIR"
+        status_ok "Container rootfs present: $( [ -d "$ROOTFS_DIR_NEW" ] && printf '%s' "$ROOTFS_DIR_NEW" || printf '%s' "$ROOTFS_DIR_OLD" )"
+        check_glibc_loader
+        marker_exists || die "Marker missing: $MARKER_FILE"
+        status_ok "Marker present: $MARKER_FILE"
+        status_ok "Check passed"
+        return 0
+    fi
+
+    ensure_rootfs
+    check_glibc_loader
+
+    if [ "$force" -eq 1 ]; then
+        status_info "Force reprovision requested"
+        provision_packages
+        write_marker
+    elif marker_exists; then
+        status_ok "Marker present and loader valid; skipping apt provisioning"
+    else
+        status_info "Marker missing; provisioning packages"
+        provision_packages
+        write_marker
+    fi
+
+    status_ok "Ubuntu proot rootfs ready for OpenCode"
+}
+
+main "$@"
