@@ -5,7 +5,7 @@ PROOT_CONTAINER="${PROOT_CONTAINER:-ubuntu}"
 PROOT_IMAGE="${PROOT_IMAGE:-ubuntu:24.04}"
 MARKER_DIR="${MARKER_DIR:-$HOME/.opencode-proot}"
 MARKER_FILE="${MARKER_DIR}/rootfs-version"
-ROOTFS_DIR_NEW="${PREFIX:-}/var/lib/proot-distro/containers/${PROOT_CONTAINER}"
+ROOTFS_DIR_NEW="${PREFIX:-}/var/lib/proot-distro/containers/${PROOT_CONTAINER}/rootfs"
 ROOTFS_DIR_OLD="${PREFIX:-}/var/lib/proot-distro/installed-rootfs/${PROOT_CONTAINER}"
 
 status_info() { printf '[*] %s\n' "$*"; }
@@ -22,12 +22,20 @@ verify_termux() {
     command -v proot-distro >/dev/null 2>&1 || die "proot-distro not found in PATH"
 }
 
-rootfs_exists() {
-    [ -d "$ROOTFS_DIR_NEW" ] || [ -d "$ROOTFS_DIR_OLD" ]
+rootfs_dir_current() {
+    local c
+    for c in \
+        "$ROOTFS_DIR_NEW" \
+        "${PREFIX:-}/var/lib/proot-distro/installed-rootfs/${PROOT_CONTAINER}/rootfs" \
+        "$ROOTFS_DIR_OLD" \
+        "${PREFIX:-}/var/lib/proot-distro/containers/${PROOT_CONTAINER}"; do
+        if [ -d "$c" ]; then printf '%s' "$c"; return 0; fi
+    done
+    return 1
 }
 
-rootfs_dir_current() {
-    if [ -d "$ROOTFS_DIR_NEW" ]; then printf '%s' "$ROOTFS_DIR_NEW"; else printf '%s' "$ROOTFS_DIR_OLD"; fi
+rootfs_exists() {
+    rootfs_dir_current >/dev/null 2>&1
 }
 
 rootfs_elf_arch() {
@@ -49,7 +57,7 @@ rootfs_elf_arch() {
 
 ensure_rootfs() {
     if rootfs_exists; then
-        status_ok "Container rootfs present: $( [ -d "$ROOTFS_DIR_NEW" ] && printf '%s' "$ROOTFS_DIR_NEW" || printf '%s' "$ROOTFS_DIR_OLD" )"
+        status_ok "Container rootfs present: $(rootfs_dir_current)"
         return 0
     fi
     status_info "Container rootfs missing; installing $PROOT_IMAGE (arm64)"
@@ -58,7 +66,7 @@ ensure_rootfs() {
         proot-distro install -a aarch64 "$PROOT_IMAGE" || die "proot-distro install $PROOT_IMAGE failed after retry"
     fi
     rootfs_exists || die "rootfs directory still missing after install: $ROOTFS_DIR_NEW"
-    status_ok "Installed container rootfs: $( [ -d "$ROOTFS_DIR_NEW" ] && printf '%s' "$ROOTFS_DIR_NEW" || printf '%s' "$ROOTFS_DIR_OLD" )"
+    status_ok "Installed container rootfs: $(rootfs_dir_current)"
 }
 
 check_glibc_loader() {
@@ -81,7 +89,9 @@ ensure_resolv() {
         printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1\n' > "${PREFIX}/etc/resolv.conf"
     fi
     local rf
-    for rf in "${PREFIX}/var/lib/proot-distro/containers/${PROOT_CONTAINER}/etc/resolv.conf" "${PREFIX}/var/lib/proot-distro/installed-rootfs/${PROOT_CONTAINER}/etc/resolv.conf"; do
+    for rf in \
+        "${PREFIX}/var/lib/proot-distro/containers/${PROOT_CONTAINER}/rootfs/etc/resolv.conf" \
+        "${PREFIX}/var/lib/proot-distro/installed-rootfs/${PROOT_CONTAINER}/etc/resolv.conf"; do
         if [ -d "$(dirname "$rf")" ] && [ ! -s "$rf" ]; then
             cp "${PREFIX}/etc/resolv.conf" "$rf" 2>/dev/null || true
         fi
@@ -152,7 +162,7 @@ main() {
     if [ "$mode" = "check" ]; then
         status_info "Check mode: verify only"
         rootfs_exists || die "Container rootfs missing: $ROOTFS_DIR_NEW"
-        status_ok "Container rootfs present: $( [ -d "$ROOTFS_DIR_NEW" ] && printf '%s' "$ROOTFS_DIR_NEW" || printf '%s' "$ROOTFS_DIR_OLD" )"
+        status_ok "Container rootfs present: $(rootfs_dir_current)"
         check_glibc_loader
         marker_exists || die "Marker missing: $MARKER_FILE"
         status_ok "Marker present: $MARKER_FILE"
@@ -163,12 +173,20 @@ main() {
     ensure_rootfs
     local guest_arch
     guest_arch="$(rootfs_elf_arch "$(rootfs_dir_current)" || true)"
+    if [ -z "$guest_arch" ]; then
+        guest_arch="$(proot-distro login "$PROOT_CONTAINER" -- dpkg --print-architecture 2>/dev/null | tr -d '\r\n' || true)"
+        [ "$guest_arch" = "aarch64" ] && guest_arch="arm64"
+    fi
     if [ "$guest_arch" != "arm64" ]; then
         status_warn "Container architecture is '${guest_arch:-unknown}', expected arm64; reinstalling container"
         proot-distro remove "$PROOT_CONTAINER" >/dev/null 2>&1 || true
         proot-distro install -a aarch64 "$PROOT_IMAGE" || die "Failed to reinstall $PROOT_IMAGE"
         rootfs_exists || die "rootfs missing after reinstall"
         guest_arch="$(rootfs_elf_arch "$(rootfs_dir_current)" || true)"
+        if [ -z "$guest_arch" ]; then
+            guest_arch="$(proot-distro login "$PROOT_CONTAINER" -- dpkg --print-architecture 2>/dev/null | tr -d '\r\n' || true)"
+            [ "$guest_arch" = "aarch64" ] && guest_arch="arm64"
+        fi
         [ "$guest_arch" = "arm64" ] || die "Reinstalled container architecture is '${guest_arch:-unknown}', expected arm64"
     fi
     check_glibc_loader

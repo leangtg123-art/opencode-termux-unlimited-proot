@@ -81,8 +81,22 @@ provision_proot_rootfs() {
         exit 1
     fi
 
-    local rootfs_dir="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
-    [ -d "$PREFIX/var/lib/proot-distro/containers/ubuntu" ] && rootfs_dir="$PREFIX/var/lib/proot-distro/containers/ubuntu"
+    local rootfs_dir
+    resolve_proot_rootfs() {
+        local c
+        for c in \
+            "$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs" \
+            "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/rootfs" \
+            "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" \
+            "$PREFIX/var/lib/proot-distro/containers/ubuntu"; do
+            if [ -d "$c" ]; then
+                printf '%s' "$c"
+                return 0
+            fi
+        done
+        return 1
+    }
+
     local marker_dir="$HOME/.opencode-proot"
     local marker_file="$marker_dir/rootfs-version"
     local force=0
@@ -118,11 +132,22 @@ provision_proot_rootfs() {
         return 1
     }
 
+    detect_rootfs_arch() {
+        local rf="$1" arch=""
+        arch="$(rootfs_elf_arch "$rf" || true)"
+        if [ -z "$arch" ]; then
+            arch="$(proot-distro login ubuntu -- dpkg --print-architecture 2>/dev/null | tr -d '\r\n' || true)"
+            [ "$arch" = "aarch64" ] && arch="arm64"
+        fi
+        printf '%s' "$arch"
+    }
+
     install_ubuntu_arm64() {
         proot-distro install -a aarch64 ubuntu:24.04
     }
 
-    if [ ! -d "$rootfs_dir" ]; then
+    rootfs_dir="$(resolve_proot_rootfs || true)"
+    if [ -z "$rootfs_dir" ]; then
         echo "[*] Installing Ubuntu 24.04 proot container (arm64)..."
         if ! install_ubuntu_arm64; then
             echo -e "${YELLOW}[!] proot-distro install failed; retrying once...${NC}"
@@ -131,31 +156,29 @@ provision_proot_rootfs() {
                 exit 1
             }
         fi
+        rootfs_dir="$(resolve_proot_rootfs || true)"
     fi
-    # proot-distro >=2 stores containers in containers/<name>; older builds used installed-rootfs/<name>
-    if [ -d "$PREFIX/var/lib/proot-distro/containers/ubuntu" ]; then
-        rootfs_dir="$PREFIX/var/lib/proot-distro/containers/ubuntu"
-    elif [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-        rootfs_dir="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
-    fi
-    if [ ! -d "$rootfs_dir" ]; then
-        echo -e "${RED}[!] Error: rootfs directory missing after install: $rootfs_dir${NC}"
+    if [ -z "$rootfs_dir" ]; then
+        echo -e "${RED}[!] Error: rootfs directory missing after install (checked containers/ubuntu/rootfs and installed-rootfs/ubuntu).${NC}"
         exit 1
     fi
 
     ensure_guest_resolv() {
         local rf
-        for rf in "$PREFIX/var/lib/proot-distro/containers/ubuntu/etc/resolv.conf" "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/etc/resolv.conf"; do
+        for rf in \
+            "$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs/etc/resolv.conf" \
+            "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/etc/resolv.conf" \
+            "$rootfs_dir/etc/resolv.conf"; do
             if [ -d "$(dirname "$rf")" ] && [ ! -s "$rf" ]; then
                 cp "$PREFIX/etc/resolv.conf" "$rf" 2>/dev/null || true
             fi
         done
     }
-    # Detect guest architecture from the filesystem (ELF e_machine), not by
-    # executing dpkg: a foreign-arch rootfs cannot run arm64 binaries and an
-    # amd64 rootfs without qemu returns empty output, which previously skipped
-    # this check and let apt fail with 404 on amd64 Packages.
-    rely_arch="$(rootfs_elf_arch "$rootfs_dir" || true)"
+
+    # Detect guest architecture from the filesystem (ELF e_machine), with dpkg
+    # fallback. Never trust an empty probe: a foreign-arch rootfs cannot execute
+    # dpkg and an unknown result must trigger a clean arm64 reinstall.
+    rely_arch="$(detect_rootfs_arch "$rootfs_dir")"
     if [ "$rely_arch" != "arm64" ]; then
         if [ -n "$rely_arch" ]; then
             echo -e "${YELLOW}[!] Existing ubuntu container is '$rely_arch', not arm64. Recreating rootfs...${NC}"
@@ -167,13 +190,14 @@ provision_proot_rootfs() {
             echo -e "${RED}[!] Error: failed to reinstall arm64 ubuntu rootfs.${NC}"
             exit 1
         fi
-        if [ -d "$PREFIX/var/lib/proot-distro/containers/ubuntu" ]; then
-            rootfs_dir="$PREFIX/var/lib/proot-distro/containers/ubuntu"
-        elif [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-            rootfs_dir="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
+        rootfs_dir="$(resolve_proot_rootfs || true)"
+        if [ -z "$rootfs_dir" ]; then
+            echo -e "${RED}[!] Error: rootfs directory missing after reinstall.${NC}"
+            exit 1
         fi
-        if [ "$(rootfs_elf_arch "$rootfs_dir" || true)" != "arm64" ]; then
-            echo -e "${RED}[!] Error: reinstalled rootfs is still not arm64.${NC}"
+        rely_arch="$(detect_rootfs_arch "$rootfs_dir")"
+        if [ "$rely_arch" != "arm64" ]; then
+            echo -e "${RED}[!] Error: reinstalled rootfs is '${rely_arch:-unknown}', still not arm64.${NC}"
             exit 1
         fi
     fi
