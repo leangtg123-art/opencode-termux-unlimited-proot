@@ -101,12 +101,33 @@ provision_proot_rootfs() {
         printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1\n' > "$PREFIX/etc/resolv.conf"
     fi
 
+    rootfs_elf_arch() {
+        local rf="$1" b magic em
+        for b in "$rf/usr/bin/dpkg" "$rf/bin/sh" "$rf/usr/bin/apt-get"; do
+            [ -f "$b" ] || continue
+            magic=$(od -An -tx1 -N4 "$b" 2>/dev/null | tr -d ' \n')
+            [ "$magic" = "7f454c46" ] || continue
+            em=$(od -An -tx1 -j18 -N2 "$b" 2>/dev/null | tr -d ' \n')
+            case "$em" in
+                b700) echo arm64; return 0 ;;
+                3e00) echo amd64; return 0 ;;
+                0300) echo i386; return 0 ;;
+                *) echo "unknown:$em"; return 0 ;;
+            esac
+        done
+        return 1
+    }
+
+    install_ubuntu_arm64() {
+        proot-distro install -a aarch64 ubuntu:24.04
+    }
+
     if [ ! -d "$rootfs_dir" ]; then
-        echo "[*] Installing Ubuntu 24.04 proot container..."
-        if ! proot-distro install ubuntu:24.04; then
+        echo "[*] Installing Ubuntu 24.04 proot container (arm64)..."
+        if ! install_ubuntu_arm64; then
             echo -e "${YELLOW}[!] proot-distro install failed; retrying once...${NC}"
-            proot-distro install ubuntu:24.04 || {
-                echo -e "${RED}[!] Error: failed to install ubuntu:24.04 rootfs.${NC}"
+            install_ubuntu_arm64 || {
+                echo -e "${RED}[!] Error: failed to install ubuntu:24.04 arm64 rootfs.${NC}"
                 exit 1
             }
         fi
@@ -130,11 +151,19 @@ provision_proot_rootfs() {
             fi
         done
     }
-    rely_arch=$(proot-distro login ubuntu -- dpkg --print-architecture 2>/dev/null | tr -d '\r\n' || true)
-    if [ -n "$rely_arch" ] && [ "$rely_arch" != "arm64" ] && [ "$rely_arch" != "aarch64" ]; then
-        echo -e "${YELLOW}[!] Existing ubuntu container is '$rely_arch', not arm64. Recreating rootfs...${NC}"
+    # Detect guest architecture from the filesystem (ELF e_machine), not by
+    # executing dpkg: a foreign-arch rootfs cannot run arm64 binaries and an
+    # amd64 rootfs without qemu returns empty output, which previously skipped
+    # this check and let apt fail with 404 on amd64 Packages.
+    rely_arch="$(rootfs_elf_arch "$rootfs_dir" || true)"
+    if [ "$rely_arch" != "arm64" ]; then
+        if [ -n "$rely_arch" ]; then
+            echo -e "${YELLOW}[!] Existing ubuntu container is '$rely_arch', not arm64. Recreating rootfs...${NC}"
+        else
+            echo -e "${YELLOW}[!] Could not detect ubuntu rootfs architecture; recreating rootfs...${NC}"
+        fi
         proot-distro remove ubuntu >/dev/null 2>&1 || true
-        if ! proot-distro install ubuntu:24.04; then
+        if ! install_ubuntu_arm64; then
             echo -e "${RED}[!] Error: failed to reinstall arm64 ubuntu rootfs.${NC}"
             exit 1
         fi
@@ -142,6 +171,10 @@ provision_proot_rootfs() {
             rootfs_dir="$PREFIX/var/lib/proot-distro/containers/ubuntu"
         elif [ -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
             rootfs_dir="$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"
+        fi
+        if [ "$(rootfs_elf_arch "$rootfs_dir" || true)" != "arm64" ]; then
+            echo -e "${RED}[!] Error: reinstalled rootfs is still not arm64.${NC}"
+            exit 1
         fi
     fi
     ensure_guest_resolv
