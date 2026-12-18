@@ -1568,42 +1568,18 @@ if [ ! -f "$CONFIG_DIR/opencode.jsonc" ]; then
 EOF
 fi
 
-# 11b. Install context-guard plugin + normalize opencode.jsonc
-# (auto-compaction + output-token cap + pre-flight trim for the smaller real
-#  free-model context window; absorbed from sagarxmodder/opencode-unlimited-termux)
+# 11b. Context-guard plugin is disabled on the proot fork.
+# Loading a local plugin makes opencode invoke `bun install` inside the guest on
+# first run, which spins indefinitely under proot on some devices. Strip any old
+# reference/file so the CLI starts clean; a plain config works out of the box.
 PLUGIN_DST="$CONFIG_DIR/plugins/opencode-context-guard.js"
-PLUGIN_GUEST="/root/.config/opencode/plugins/opencode-context-guard.js"
-SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || true)"
-PLUGIN_SRC=""
-TMP_PLUGIN=""
-if [ -n "$SRC_DIR" ] && [ -f "$SRC_DIR/plugins/opencode-context-guard.js" ]; then
-    PLUGIN_SRC="$SRC_DIR/plugins/opencode-context-guard.js"
-fi
-if [ -z "$PLUGIN_SRC" ]; then
-    TMP_PLUGIN="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-context-guard.js"
-    if curl -fsSL --retry 3 "https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/plugins/opencode-context-guard.js" -o "$TMP_PLUGIN"; then
-        PLUGIN_SRC="$TMP_PLUGIN"
-    else
-        rm -f "$TMP_PLUGIN"
-        TMP_PLUGIN=""
-    fi
-fi
-if [ -n "$PLUGIN_SRC" ] && [ -f "$CONFIG_DIR/opencode.jsonc" ]; then
-    mkdir -p "$CONFIG_DIR/plugins"
-    cp "$PLUGIN_SRC" "$PLUGIN_DST"
-    if [ -n "$TMP_PLUGIN" ]; then
-        rm -f "$TMP_PLUGIN"
-    fi
-    cp "$CONFIG_DIR/opencode.jsonc" "$CONFIG_DIR/opencode.jsonc.bak.$(date +%s)" 2>/dev/null || true
-    echo "[*] Installing context-guard plugin..."
-    python3 - "$CONFIG_DIR/opencode.jsonc" "$PLUGIN_GUEST" <<'PY'
+rm -f "$PLUGIN_DST" 2>/dev/null || true
+if [ -f "$CONFIG_DIR/opencode.jsonc" ]; then
+    python3 - "$CONFIG_DIR/opencode.jsonc" <<'PY' || true
 import json, re, sys
 
-cfg_path, plugin_path = sys.argv[1], sys.argv[2]
-try:
-    raw = open(cfg_path, "r", encoding="utf-8").read()
-except OSError:
-    sys.exit(0)
+cfg_path = sys.argv[1]
+raw = open(cfg_path, "r", encoding="utf-8").read()
 
 def strip_comments(text):
     out, i, n = [], 0, len(text)
@@ -1641,17 +1617,19 @@ def strip_comments(text):
         i += 1
     return re.sub(r",\s*([}\]])", r"\1", "".join(out))
 
-body = strip_comments(raw).strip()
 try:
+    body = strip_comments(raw).strip()
     cfg = json.loads(body) if body else {}
 except ValueError:
     sys.stderr.write("  opencode.jsonc is not valid JSONC; leaving it alone\n")
     sys.exit(0)
 
-cfg.setdefault("$schema", "https://opencode.ai/config.json")
+changed = False
 compaction = cfg.get("compaction") if isinstance(cfg.get("compaction"), dict) else {}
 compaction.update({"auto": True, "prune": True, "buffer": 4000, "keep": {"tokens": 2000}})
-cfg["compaction"] = compaction
+if cfg.get("compaction") != compaction:
+    cfg["compaction"] = compaction
+    changed = True
 
 providers = cfg.get("provider") if isinstance(cfg.get("provider"), dict) else {}
 prov = providers.get("opencode-unlimited-proxy") if isinstance(providers.get("opencode-unlimited-proxy"), dict) else {}
@@ -1669,20 +1647,20 @@ providers["opencode-unlimited-proxy"] = prov
 cfg["provider"] = providers
 
 plugins = cfg.get("plugin") if isinstance(cfg.get("plugin"), list) else []
-if plugin_path not in plugins:
-    plugins.append(plugin_path)
-cfg["plugin"] = plugins
+kept = [p for p in plugins if "opencode-context-guard" not in str(p)]
+if kept != plugins:
+    if kept:
+        cfg["plugin"] = kept
+    else:
+        cfg.pop("plugin", None)
+    changed = True
 
-open(cfg_path, "w", encoding="utf-8").write(json.dumps(cfg, indent=2) + "\n")
-print("  normalized " + cfg_path)
+if changed:
+    open(cfg_path, "w", encoding="utf-8").write(json.dumps(cfg, indent=2) + "\n")
+    print("  normalized " + cfg_path)
 PY
-    echo "[*] Context-guard plugin active."
-else
-    if [ -n "$TMP_PLUGIN" ]; then
-        rm -f "$TMP_PLUGIN"
-    fi
-    echo "[!] context-guard plugin source not found; config left unchanged."
 fi
+echo "[*] Context-guard disabled on proot (avoids guest bun-install hang)."
 
 # 12. Update PATH in ~/.bashrc
 if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then

@@ -34,7 +34,7 @@ First release of the proot fork. The glibc-runner compatibility layer is replace
 ### Fixed
 
 - **Bionic linker / PHDR crashes**: `Could not find a PHDR: broken executable?` and related `grun`/bionic linker failures are eliminated by running the CLI under a real glibc distro.
-- **Plugin install on piped installs**: when the installer runs via `curl | bash` and no local `plugins/` directory exists, `opencode-context-guard.js` is downloaded from raw GitHub instead of being silently skipped.
+- **Plugins disabled in proot**: enabling a local plugin makes opencode run `bun install` inside the guest on first launch, which can spin indefinitely under proot. The installer now removes any `opencode-context-guard` reference/file instead of registering it; the free-model context/output clamps still apply.
 - **GLM patch safety**: patching is idempotent and reversible; a failed patch no longer leaves a half-written binary.
 - **Broken binary persistence**: preflight re-downloads and re-verifies instead of trusting a truncated or non-executable `opencode-bin`.
 

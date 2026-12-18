@@ -46,7 +46,7 @@ This fork drops the shim. It installs Ubuntu 24.04 as a `proot-distro` container
 │    └── openrouter-bridge ─> bridge.py      127.0.0.1:8085  (OR)     │
 │                                                                     │
 │  ~/.local/bin/opencode-bin   (shared into the guest)                │
-│  ~/.config/opencode          (shared config + plugin)               │
+│  ~/.config/opencode          (shared config)               │
 │  ~/.local/share/opencode     (shared sessions / sqlite)             │
 │                                                                     │
 │  proot-distro login ubuntu -b "$HOME/.config/opencode:/root/.config/opencode" -- ...     │
@@ -82,11 +82,11 @@ The installer:
 2. Provisions Ubuntu 24.04 (`ubuntu:24.04`, idempotent) with `core/provision-ubuntu.sh`, then verifies the guest loader reports GNU libc.
 3. Downloads `opencode-bin` `v1.19.5` to `~/.local/bin`, verifies it against the npm registry SHA-512, then smoke-tests it inside the container.
 4. Sets up the proxy engine (`opencode2api` `v1.5.2`, SHA-256 verified) and the OpenRouter bridge.
-5. Writes `~/.config/opencode/opencode.jsonc`, installs the `context-guard` plugin, and merges the proxy provider (existing config is backed up first).
+5. Writes `~/.config/opencode/opencode.jsonc`, strips stale `context-guard` plugin references, and merges the proxy provider (existing config is backed up first).
 6. Applies the GLM 5.3 reasoning patch with a backup, and rolls back on failure.
 7. Links `opencode` into `$PREFIX/bin` and starts the free-tier proxy.
 
-If the install is piped (`curl | bash`), the plugin has no local `plugins/` directory to copy from, so it is fetched from raw GitHub instead. Clone the repo and run `bash install.sh` if you want a fully offline plugin source.
+The `context-guard` plugin is intentionally not enabled in this fork; see the note below.
 
 ## First run
 
@@ -181,13 +181,15 @@ Before the CLI runs, the launcher preflights the container and the binary (`--ve
 
 Free tiers are rate-limited upstream. The proxy retries with backoff and rotates Cloudflare WARP egress when a session gets throttled.
 
-## context-guard plugin
+## context-guard plugin (disabled)
 
-Free-tier context windows are small. `plugins/opencode-context-guard.js` trims history before each request, caps the output budget, and forces compaction with auto-resume when the provider returns a context-length error. The generated config clamps free models to `context: 60000` / `output: 8000`; tune these in `~/.config/opencode/opencode.jsonc` if you switch to a bigger model.
+`plugins/opencode-context-guard.js` is shipped for reference, but the installer does **not** register it and removes any old reference. Why: when a local plugin is configured, opencode runs `bun install` inside the guest on first launch, and that spin-locks under proot on some devices. A plain config starts clean every time.
+
+The generated config still clamps free models to `context: 60000` / `output: 8000`; tune these in `~/.config/opencode/opencode.jsonc` if you switch to a bigger model. If you enable the plugin manually, delete it again from `~/.config/opencode/plugins/` and `opencode.jsonc` if first launch hangs.
 
 ## Configuration
 
-- `~/.config/opencode/opencode.jsonc` — model, compaction, permissions, providers (8080 and 8085), plugin list.
+- `~/.config/opencode/opencode.jsonc` — model, compaction, permissions, providers (8080 and 8085).
 - `~/.opencode-proxy/config.json` — proxy listen address, WARP pool, retry policy, web UI credentials.
 - `~/.config/openrouter-bridge/config.json` — bridge listen address, egress probes, OpenRouter key.
 - `config.example.json` and `opencode.example.jsonc` — reference copies in this repo.
@@ -227,9 +229,9 @@ opencode-proxy restart
 
 Confirm `http://127.0.0.1:8080/healthz` responds. If port 8080 is held by a stale process, `opencode-proxy kill` clears 8080/8081/8085 listeners and PID files.
 
-### Plugin missing after a piped install
+### First opencode launch hangs
 
-A `curl | bash` install has no local `plugins/` directory, so the plugin is fetched from raw GitHub. If GitHub is blocked, clone the repo and run `bash install.sh`; the local copy is used first.
+Delete `~/.config/opencode/plugins/` and remove the `"plugin"` key from `~/.config/opencode/opencode.jsonc`, then run again. A local plugin triggers `bun install` inside the guest, which can stall under proot; this fork disables it by default.
 
 ### Binary won't exec / PHDR-style errors are back
 
@@ -265,14 +267,14 @@ core/provision-ubuntu.sh          idempotent rootfs bootstrap (--check, --force-
 tests/test-proot.sh               container + binary smoke test
 config.example.json               proxy config reference
 opencode.example.jsonc            opencode config reference
-plugins/opencode-context-guard.js context guard plugin
+plugins/opencode-context-guard.js context guard plugin (reference only, disabled)
 ```
 
 ## Credits
 
 - [opencode](https://github.com/sst/opencode) by the SST team, MIT
 - Base project: [leangtg123-art/opencode-termux-unlimited](https://github.com/leangtg123-art/opencode-termux-unlimited)
-- `context-guard` plugin adapted from [sagarxmodder/opencode-unlimited-termux](https://github.com/sagarxmodder/opencode-unlimited-termux), MIT
+- `context-guard` plugin source adapted from [sagarxmodder/opencode-unlimited-termux](https://github.com/sagarxmodder/opencode-unlimited-termux), MIT
 - Ubuntu rootfs via [proot-distro](https://github.com/termux/proot-distro)
 - Proxy engine [opencode2api](https://github.com/jasonxu114514/opencode2api)
 
