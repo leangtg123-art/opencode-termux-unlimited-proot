@@ -201,15 +201,21 @@ The generated config uses each free model's real catalog limits from the local p
 
 ### `opencode` exits immediately with `unbound variable`
 
-Old launchers (`proot-3.2.0`–`proot-3.2.3`) can die on startup with `$1: unbound variable`, `OPENCODE_MODE: unbound variable`, or `OPENROUTER_API_KEY: unbound variable` — `set -u` hit variables that were never guarded. Fixed in `proot-3.2.4`.
+Old launchers (`proot-3.2.2`–`proot-3.2.3`) die on **bare** `opencode` with `$1: unbound variable`, `OPENCODE_MODE: unbound variable`, or `OPENROUTER_API_KEY: unbound variable`; fixed in `proot-3.2.4`. The auto-prompt cannot appear because the old launcher dies before its update check, but manually updating **with an argument** works (the `--update` argument satisfies the unbound `$1` dispatch):
 
-The old launcher dies before its update check, so auto-update cannot deliver the fix. One-time reinstall:
+```bash
+opencode --update
+```
+
+That resolves `VERSION` on `main`, verifies `install.sh.sha256` at the immutable tag `v3.2.4-proot`, and runs the current installer. Afterwards bare `opencode`, `opencode doctor`, and the auto-prompt work again; configs and sessions are untouched.
+
+If `opencode --update` is unavailable (older than 3.2.2) or fails, reinstall once instead:
 
 ```bash
 curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/device-fixes/unbound-variable.sh | bash
 ```
 
-Your config/sessions are untouched. After that, bare `opencode` and `opencode doctor` work, and Updatez runs again. If you still see `unbound variable` on 3.2.4+, run `opencode doctor` and paste the bundle to the maintainer.
+If you still see `unbound variable` on 3.2.4+, run `opencode doctor` and paste the bundle to the maintainer.
 
 ### Not enough storage
 

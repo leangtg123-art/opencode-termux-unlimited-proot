@@ -11,8 +11,8 @@ jobs:
         run: |
           bash -n install.sh uninstall.sh diagnose.sh
           bash -n core/provision-ubuntu.sh tests/test-proot.sh tests/spike-runtime.sh scripts/check-versions.sh
-          bash -n tests/stub-loader-test.sh tests/launcher-smoke-test.sh tests/engine-staging-test.sh tests/update-resolver-test.sh scripts/preflight.sh
-          bash -n device-fixes/unbound-variable.sh device-fixes/EXAMPLE.sh
+          bash -n tests/stub-loader-test.sh tests/launcher-smoke-test.sh tests/engine-staging-test.sh tests/update-resolver-test.sh tests/update-apply-test.sh scripts/preflight.sh
+          bash -n scripts/release.sh device-fixes/unbound-variable.sh device-fixes/EXAMPLE.sh
       - name: Version single-source gate
         run: bash scripts/check-versions.sh
       - name: JSON validation
@@ -21,7 +21,7 @@ jobs:
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
             shellcheck -S error install.sh uninstall.sh diagnose.sh core/provision-ubuntu.sh
-            shellcheck -S warning tests/launcher-smoke-test.sh tests/engine-staging-test.sh tests/update-resolver-test.sh scripts/preflight.sh
+            shellcheck -S warning tests/launcher-smoke-test.sh tests/engine-staging-test.sh tests/update-resolver-test.sh tests/update-apply-test.sh scripts/preflight.sh scripts/release.sh
           else
             echo "shellcheck not installed, skipping"
           fi
@@ -35,9 +35,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Launcher runtime smoke (set -u dispatch, no-arg/update/kill/doctor)
         run: bash tests/launcher-smoke-test.sh
       - name: Engine staging (self-mv regression)
         run: bash tests/engine-staging-test.sh
       - name: Update resolver matrix (403 vs VERSION)
         run: bash tests/update-resolver-test.sh
+      - name: Old-launcher --update apply (v3.2.2/v3.2.3 -> latest tag + sha256)
+        run: bash tests/update-apply-test.sh
