@@ -10,7 +10,7 @@
   <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-0d1117">
   <img alt="runtime" src="https://img.shields.io/badge/runtime-proot%20%7C%20Ubuntu%2024.04-0d1117">
   <img alt="bash" src="https://img.shields.io/badge/shell-bash-0d1117">
-  <img alt="version" src="https://img.shields.io/badge/version-3.2.4--proot-0d1117">
+  <img alt="version" src="https://img.shields.io/badge/version-3.2.5--proot-0d1117">
 </p>
 
 <p align="center">

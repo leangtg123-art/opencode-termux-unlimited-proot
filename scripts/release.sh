@@ -22,7 +22,7 @@ fi
 [ -z "$(git status --porcelain)" ] || { echo "working tree not clean" >&2; exit 2; }
 
 sed -i "s/^INSTALLER_VERSION=.*/INSTALLER_VERSION=$new/" VERSION
-sed -i "s/^INSTALLER_VERSION=\".*\"/INSTALLER_VERSION=\"$new\"/" install.sh
+sed -i "0,/^INSTALLER_VERSION=\".*\"/s//INSTALLER_VERSION=\"$new\"/" install.sh
 sed -i "s/version-${old#proot-}--proot/version-${V}--proot/" README.md
 sha256sum install.sh > install.sh.sha256
 
