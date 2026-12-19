@@ -5,6 +5,12 @@ All notable changes to `opencode-termux-unlimited-proot` will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.3-proot] - 2026-12-19
+
+### Fixed
+
+- **Launcher `$1: unbound variable` on no-arg launch**: `set -u` in the launcher made every bare `opencode` invocation abort at the doctor/repair/update dispatch. All positional dispatch now uses `${1:-}` / `${2:-}` guards (launcher + proxy/bridge CLIs), and the installer PREFIX guard is `set -u`-safe.
+
 ## [3.2.2-proot] - 2026-12-19
 
 ### Fixed

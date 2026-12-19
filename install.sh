@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # Single-source versions (kept in sync with ./VERSION by scripts/check-versions.sh)
-INSTALLER_VERSION="proot-3.2.2"
+INSTALLER_VERSION="proot-3.2.3"
 OPENCODE_CLI_VERSION="1.19.5"
 OPENCODE2API_VER="v1.5.2"
 UPDATE_REPO="leangtg123-art/opencode-termux-unlimited-proot"
@@ -98,7 +98,7 @@ OC_STAGE="env"
 # 0. Environment guard: this installer targets native Termux and delegates OpenCode
 # to an Ubuntu 24.04 proot-distro container. Running it outside Termux leaves $PREFIX
 # empty and corrupts the host apt config (the classic "pkg: command not found" failure).
-if [ -z "$PREFIX" ] || [ ! -d "$PREFIX" ] || ! printf '%s' "$PREFIX" | grep -q 'com.termux'; then
+if [ -z "${PREFIX:-}" ] || [ ! -d "${PREFIX:-}" ] || ! printf '%s' "$PREFIX" | grep -q 'com.termux'; then
     echo -e "${RED}[!] Error: This installer must run inside the Termux app, not proot/chroot/Ubuntu.${NC}"
     echo -e "${RED}    \$PREFIX is '${PREFIX:-<unset>}'. Open Termux directly and re-run the installer.${NC}"
     exit 1
@@ -708,13 +708,13 @@ show_logs() {
     fi
 }
 
-case "$1" in
+case "${1:-}" in
     start)          start_proxy ;;
     stop)           stop_proxy ;;
     kill|kill-all)  kill_all_proxies ;;
     restart)        kill_all_proxies; sleep 1; start_proxy ;;
     status)         status_proxy ;;
-    test)           test_chat "$2" ;;
+    test)           test_chat "${2:-}" ;;
     logs)           show_logs ;;
     *)
         echo "Usage: opencode-proxy {start|stop|kill|restart|status|test [model]|logs}"
@@ -1129,12 +1129,12 @@ show_logs() {
     fi
 }
 
-case "$1" in
+case "${1:-}" in
     start)   start_bridge ;;
     stop)    stop_bridge ;;
     restart) stop_bridge; sleep 1; start_bridge ;;
     status)  status_bridge ;;
-    test)    test_chat "$2" ;;
+    test)    test_chat "${2:-}" ;;
     logs)    show_logs ;;
     *)
         echo "Usage: openrouter-bridge {start|stop|restart|status|test [model]|logs}"
@@ -1848,11 +1848,11 @@ with open('$OPENROUTER_CONFIG', 'w') as f: json.dump(cfg, f, indent=2)
     fi
 }
 
-if [ "$1" = "doctor" ] || [ "$1" = "--doctor" ]; then
+if [ "${1:-}" = "doctor" ] || [ "${1:-}" = "--doctor" ]; then
     run_doctor
 fi
 
-if [ "$1" = "repair" ] || [ "$1" = "--repair" ]; then
+if [ "${1:-}" = "repair" ] || [ "${1:-}" = "--repair" ]; then
     echo -e "${CYAN}[*] Starting deep self-healing repair of OpenCode binary & Ubuntu proot runtime...${NC}"
     # preserve existing binary until replacement verifies (no rm-first)
     if ! command -v proot-distro >/dev/null 2>&1; then
@@ -1927,7 +1927,7 @@ fi
 # Paste ~/.opencode-proot/diag-*.txt to the maintainer. Maintainer replies
 # with a one-liner fix: curl -sSL .../main/device-fixes/<nama>.sh | bash
 
-if [ "$1" = "update" ] || [ "$1" = "--update" ] || [ "$1" = "upgrade" ] || [ "$1" = "--upgrade" ]; then
+if [ "${1:-}" = "update" ] || [ "${1:-}" = "--update" ] || [ "${1:-}" = "upgrade" ] || [ "${1:-}" = "--upgrade" ]; then
     if [ "${2:-}" = "--rollback" ] || [ "${2:-}" = "rollback" ]; then
         do_update_rollback
         exit $?
@@ -1950,7 +1950,7 @@ if [ "$1" = "update" ] || [ "$1" = "--update" ] || [ "$1" = "upgrade" ] || [ "$1
     fi
 fi
 
-if [ "$1" = "uninstall" ] || [ "$1" = "--uninstall" ]; then
+if [ "${1:-}" = "uninstall" ] || [ "${1:-}" = "--uninstall" ]; then
     echo -e "${YELLOW}[*] Launching OpenCode uninstaller...${NC}"
     _un_tmp="${TMPDIR:-$PREFIX/tmp}/opencode-uninstall-$$.sh"
     if curl -fsSL --retry 3 --connect-timeout 15 "https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/uninstall.sh" -o "$_un_tmp"; then
@@ -1964,7 +1964,7 @@ if [ "$1" = "uninstall" ] || [ "$1" = "--uninstall" ]; then
     fi
 fi
 
-if [ "$1" = "kill" ] || [ "$1" = "--kill" ] || [ "$1" = "kill-proxy" ]; then
+if [ "${1:-}" = "kill" ] || [ "${1:-}" = "--kill" ] || [ "${1:-}" = "kill-proxy" ]; then
     "$PROXY_CLI" kill
     exit 0
 fi
@@ -1973,9 +1973,9 @@ MODE=""
 PASSTHROUGH_ARGS=()
 
 while [ $# -gt 0 ]; do
-    case "$1" in
+    case "${1:-}" in
         --mode|-m)
-            MODE="$2"
+            MODE="${2:-1}"
             shift 2
             ;;
         -1)
