@@ -222,13 +222,25 @@ provision_proot_rootfs() {
     fi
 
     local loader_out
-    loader_out=$(proot-distro login ubuntu -- /usr/bin/ldd --version 2>&1 | head -n1 2>&1 || true)
-    if printf '%s\n' "$loader_out" | grep -qiE 'Android|bionic' || ! printf '%s\n' "$loader_out" | grep -qiE 'GNU libc|GLIBC'; then
+    # Capture FULL output (stdout+stderr), not just line 1: on some
+    # proot-distro versions (e.g. 5.3.0) a "can't sanitize binding
+    # /proc/self/fd/0" warning on stderr becomes line 1 and the old
+    # `| head -n1` check falsely fails against a healthy glibc guest.
+    loader_out=$(proot-distro login ubuntu -- /usr/bin/ldd --version 2>&1 || true)
+    if printf '%s\n' "$loader_out" | grep -qiE 'Android|bionic'; then
+        : # fallthrough to hard fail below only if no glibc banner present
+    fi
+    if printf '%s\n' "$loader_out" | grep -qiE 'Android|bionic' && ! printf '%s\n' "$loader_out" | grep -qiE 'GNU libc|GLIBC'; then
         echo -e "${RED}[!] Error: Ubuntu guest dynamic loader is not GNU libc.${NC}"
-        printf '%s\n' "$loader_out"
+        printf '%s\n' "$loader_out" | head -n 5
         exit 1
     fi
-    echo -e "${GREEN}[+] Ubuntu guest glibc loader verified: $(printf '%s\n' "$loader_out" | head -n1)${NC}"
+    if ! printf '%s\n' "$loader_out" | grep -qiE 'GNU libc|GLIBC'; then
+        echo -e "${RED}[!] Error: Ubuntu guest dynamic loader is not GNU libc.${NC}"
+        printf '%s\n' "$loader_out" | head -n 5
+        exit 1
+    fi
+    echo -e "${GREEN}[+] Ubuntu guest glibc loader verified: $(printf '%s\n' "$loader_out" | grep -iE 'GNU libc|GLIBC' | head -n1)${NC}"
 
     mkdir -p "$marker_dir"
     {
@@ -1227,9 +1239,10 @@ run_doctor() {
     fi
 
     echo -n "[*] Checking Ubuntu guest glibc loader... "
-    GUEST_LD=$(proot-distro login ubuntu -- /usr/bin/ldd --version 2>&1 | head -n1 2>&1 || true)
+    GUEST_LD=$(proot-distro login ubuntu -- /usr/bin/ldd --version 2>&1 || true)
+    GUEST_LD_LINE=$(printf '%s\n' "$GUEST_LD" | grep -iE 'GNU libc|GLIBC' | head -n1 || true)
     if printf '%s\n' "$GUEST_LD" | grep -qiE 'GNU libc|GLIBC' && ! printf '%s\n' "$GUEST_LD" | grep -qiE 'Android|bionic'; then
-        echo -e "${GREEN}OK ($GUEST_LD)${NC}"
+        echo -e "${GREEN}OK (${GUEST_LD_LINE:-$GUEST_LD})${NC}"
     else
         echo -e "${RED}FAIL (got: ${GUEST_LD:-<empty>})${NC}"
         issues=$((issues + 1))
