@@ -7,7 +7,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
 cat > "$TMP/bin/proot-distro" << 'STUB'
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 # fake: warning first line (5.3.0), then real glibc banner
 printf '%s\n' "proot warning: can't sanitize binding \"/proc/self/fd/0\": No such file or directory" >&2
 printf '%s\n' 'ldd (Ubuntu GLIBC 2.39-0ubuntu8.13) 2.39'

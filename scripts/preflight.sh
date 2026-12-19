@@ -14,6 +14,7 @@ step bash -n core/provision-ubuntu.sh
 step bash -n tests/test-proot.sh tests/stub-loader-test.sh tests/spike-runtime.sh
 step bash -n tests/launcher-smoke-test.sh tests/engine-staging-test.sh tests/update-resolver-test.sh
 step bash -n scripts/check-versions.sh scripts/preflight.sh
+step python3 scripts/check-jsonc.py opencode.example.jsonc config.example.json
 step bash scripts/check-versions.sh
 step bash tests/launcher-smoke-test.sh
 step bash tests/engine-staging-test.sh

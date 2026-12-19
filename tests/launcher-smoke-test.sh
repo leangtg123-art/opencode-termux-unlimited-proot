@@ -54,7 +54,7 @@ run_case() {
     shift 3
     local out rc
     out="$(printf '%s' "$input" | HOME="$TMP/home" PREFIX="$TMP/prefix" PATH="$TMP/bin:$PATH" \
-        timeout 20 "$TMP/opencode" "$@" 2>&1)"
+        timeout 20 bash "$TMP/opencode" "$@" 2>&1)"
     rc=$?
     if printf '%s' "$out" | grep -qi 'unbound variable'; then
         bad "$name: unbound variable"

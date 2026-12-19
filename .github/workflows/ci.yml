@@ -15,15 +15,7 @@ jobs:
       - name: Version single-source gate
         run: bash scripts/check-versions.sh
       - name: JSON validation
-        run: |
-          python3 -m json.tool config.example.json > /dev/null
-          python3 - <<'PY'
-          import json,re
-          raw=open('opencode.example.jsonc').read()
-          raw=re.sub(r'//.*','',raw); raw=re.sub(r',\s*([}\]])',r'\1',raw)
-          json.loads(raw or '{}')
-          print('opencode.example.jsonc OK')
-          PY
+        run: python3 scripts/check-jsonc.py opencode.example.jsonc config.example.json
       - name: Shellcheck
         run: |
           if command -v shellcheck >/dev/null 2>&1; then
