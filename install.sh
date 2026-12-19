@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # Single-source versions (kept in sync with ./VERSION by scripts/check-versions.sh)
-INSTALLER_VERSION="proot-3.2.1"
+INSTALLER_VERSION="proot-3.2.2"
 OPENCODE_CLI_VERSION="1.19.5"
 OPENCODE2API_VER="v1.5.2"
 UPDATE_REPO="leangtg123-art/opencode-termux-unlimited-proot"
@@ -388,10 +388,13 @@ if [ -z "$EXPECTED_SHA" ] || [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
 fi
 ENGINE_STAGE="$BIN_DIR/opencode2api.new.$$"
 mkdir -p "$BIN_DIR"
+# Extract to staging name first (tar member path is fixed to .../opencode2api,
+# so extract then rename staging -> final; never mv a file onto itself).
 tar -zxvf "$TMP_ARCHIVE" -C "$BIN_DIR" --strip-components=1 opencode2api_${OPENCODE2API_VER}_linux_arm64/opencode2api || { echo "[-] Engine tar failed." >&2; rm -f "$ENGINE_STAGE"; exit 1; }
-# tar extracted directly to final name above; move via staging name for atomicity on rerun
-if [ -f "$BIN_DIR/opencode2api.new.$$" ]; then ENGINE_STAGE="$BIN_DIR/opencode2api.new.$$"; else ENGINE_STAGE="$BIN_DIR/opencode2api"; fi
+mv -f "$BIN_DIR/opencode2api" "$ENGINE_STAGE"
 chmod +x "$ENGINE_STAGE"
+[ -f "$BIN_DIR/opencode2api.prev" ] && rm -f "$BIN_DIR/opencode2api.prev" || true
+[ -f "$BIN_DIR/opencode2api" ] && cp "$BIN_DIR/opencode2api" "$BIN_DIR/opencode2api.prev" 2>/dev/null || true
 mv -f "$ENGINE_STAGE" "$BIN_DIR/opencode2api"
 rm -f "$TMP_ARCHIVE" "$TMP_SHA"
 

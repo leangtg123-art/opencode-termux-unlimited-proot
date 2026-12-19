@@ -10,7 +10,7 @@
   <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-0d1117">
   <img alt="runtime" src="https://img.shields.io/badge/runtime-proot%20%7C%20Ubuntu%2024.04-0d1117">
   <img alt="bash" src="https://img.shields.io/badge/shell-bash-0d1117">
-  <img alt="version" src="https://img.shields.io/badge/version-3.2.1--proot-0d1117">
+  <img alt="version" src="https://img.shields.io/badge/version-3.2.2--proot-0d1117">
 </p>
 
 <p align="center">
@@ -73,7 +73,7 @@ Both proxies bind `127.0.0.1` on the Termux side. `proot` does not isolate the n
 ## Install
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/v3.2.1-proot/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/v3.2.2-proot/install.sh | bash
 ```
 
 > Pinned to an immutable tag on purpose: the `main` branch URL is mutable and can serve a stale cached copy after a push. After this one-time install, updates arrive automatically — when you exit and reopen `opencode`, the launcher checks for a newer tagged release and prompts `[Y] update / [s] skip this version / [Enter] defer`. Manual equivalent: `opencode update`, rollback with `opencode update --rollback`.

@@ -5,6 +5,12 @@ All notable changes to `opencode-termux-unlimited-proot` will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.2-proot] - 2026-12-19
+
+### Fixed
+
+- **Engine install `mv: same file` failure**: 3.2.0 tar-extracted directly to the final engine path, then `mv -f` onto itself, which exits 1 under `set -e` and aborted every reinstall/update at stage=engine. Now extracts, renames to a staging name, then swaps atomically (previous binary kept as `.prev`).
+
 ## [3.2.1-proot] - 2026-12-19
 
 ### Fixed
