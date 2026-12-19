@@ -1309,6 +1309,7 @@ PROOT_CT="ubuntu"
 oc_run() {
     mkdir -p "$CONFIG_DIR" "$HOME/.local/share/opencode" "$HOME/.cache/opencode"
     proot-distro login "$PROOT_CT" \
+        -w "$HOME" \
         -b "$CONFIG_DIR:/root/.config/opencode" \
         -b "$HOME/.local/share/opencode:/root/.local/share/opencode" \
         -b "$HOME/.cache/opencode:/root/.cache/opencode" \
