@@ -5,6 +5,12 @@ All notable changes to `opencode-termux-unlimited-proot` will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.1-proot] - 2026-12-19
+
+### Fixed
+
+- **Updatez resolver VERSION-first**: `resolve_latest_version()` now reads `VERSION` on `main` (no auth, no 403) as the primary channel; the GitHub Releases API is only a fallback. Previously the releases-first order 403'd unauthenticated, there was no Release object per tag, and 3.1.0 launchers stayed silent for 24h behind a poisoned cache — users saw no update prompt at all.
+
 ## [3.2.0-proot] - 2026-12-19
 
 ### Added

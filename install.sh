@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # Single-source versions (kept in sync with ./VERSION by scripts/check-versions.sh)
-INSTALLER_VERSION="proot-3.2.0"
+INSTALLER_VERSION="proot-3.2.1"
 OPENCODE_CLI_VERSION="1.19.5"
 OPENCODE2API_VER="v1.5.2"
 UPDATE_REPO="leangtg123-art/opencode-termux-unlimited-proot"
@@ -1350,11 +1350,13 @@ update_state_set() {
     fi
 }
 resolve_latest_version() {
-    # Immutable channel: newest RELEASE tag via GitHub API, fallback: VERSION on main.
+    # VERSION-first (no auth needed, never 403s). Releases API is only a
+    # secondary signal — it 403s unauthenticated and needs a Release object
+    # per tag, which lagged behind actual tags (see 3.2.1 fix).
     local tag=""
-    tag="$(curl -fsSL --max-time 4 "https://api.github.com/repos/$UPDATE_REPO/releases?per_page=5" 2>/dev/null | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/' || true)"
+    tag="$(curl -fsSL --max-time 4 "https://raw.githubusercontent.com/$UPDATE_REPO/main/VERSION" 2>/dev/null | grep -m1 '^INSTALLER_VERSION=' | cut -d= -f2- | tr -d '" \r' || true)"
     if [ -z "$tag" ]; then
-        tag="$(curl -fsSL --max-time 4 "https://raw.githubusercontent.com/$UPDATE_REPO/main/VERSION" 2>/dev/null | grep -m1 '^INSTALLER_VERSION=' | cut -d= -f2- | tr -d '" \r' || true)"
+        tag="$(curl -fsSL --max-time 4 "https://api.github.com/repos/$UPDATE_REPO/releases?per_page=5" 2>/dev/null | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/' || true)"
     fi
     printf '%s' "$tag"
 }
