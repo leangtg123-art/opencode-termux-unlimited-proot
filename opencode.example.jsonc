@@ -26,16 +26,16 @@
         "apiKey": "local-test-key"
       },
       "models": {
-        "deepseek-v4.1-flash-free": { "limit": { "context": 60000, "output": 8000 } },
-        "big-pickle": { "limit": { "context": 60000, "output": 8000 } },
-        "nemotron-3.5-lightning-free": { "limit": { "context": 60000, "output": 8000 } },
-        "nemotron-3.5-super-vl-free": { "limit": { "context": 60000, "output": 8000 } },
-        "mimo-v2.6-flash-free": { "limit": { "context": 60000, "output": 8000 } },
-        "flint-v1.1-free": { "limit": { "context": 60000, "output": 8000 } },
-        "hy4-flash-free": { "limit": { "context": 60000, "output": 8000 } },
-        "iceman-free": { "limit": { "context": 60000, "output": 8000 } },
-        "muse-ember-1.1-free": { "limit": { "context": 60000, "output": 8000 } },
-        "subq-savant-1.4-free": { "limit": { "context": 60000, "output": 8000 } }
+        "deepseek-v4.1-flash-free": { "limit": { "context": 200000, "output": 32000 } },
+        "big-pickle": { "limit": { "context": 200000, "output": 32000 } },
+        "nemotron-3.5-lightning-free": { "limit": { "context": 262144, "output": 262144 } },
+        "nemotron-3.5-super-vl-free": { "limit": { "context": 1048576, "output": 131072 } },
+        "mimo-v2.6-flash-free": { "limit": { "context": 200000, "output": 32000 } },
+        "flint-v1.1-free": { "limit": { "context": 262144, "output": 262144 } },
+        "hy4-flash-free": { "limit": { "context": 1048576, "output": 65536 } },
+        "iceman-free": { "limit": { "context": 262144, "output": 131072 } },
+        "muse-ember-1.1-free": { "limit": { "context": 1048576, "output": 270000 } },
+        "subq-savant-1.4-free": { "limit": { "context": 4194304, "output": 4194304 } }
       }
     },
     "openrouter": {

@@ -10,7 +10,7 @@
   <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-0d1117">
   <img alt="runtime" src="https://img.shields.io/badge/runtime-proot%20%7C%20Ubuntu%2024.04-0d1117">
   <img alt="bash" src="https://img.shields.io/badge/shell-bash-0d1117">
-  <img alt="version" src="https://img.shields.io/badge/version-3.0.0--proot-0d1117">
+  <img alt="version" src="https://img.shields.io/badge/version-3.1.0--proot-0d1117">
 </p>
 
 <p align="center">
@@ -185,7 +185,7 @@ Free tiers are rate-limited upstream. The proxy retries with backoff and rotates
 
 `plugins/opencode-context-guard.js` is shipped for reference, but the installer does **not** register it and removes any old reference. Why: when a local plugin is configured, opencode runs `bun install` inside the guest on first launch, and that spin-locks under proot on some devices. A plain config starts clean every time.
 
-The generated config still clamps free models to `context: 60000` / `output: 8000`; tune these in `~/.config/opencode/opencode.jsonc` if you switch to a bigger model. If you enable the plugin manually, delete it again from `~/.config/opencode/plugins/` and `opencode.jsonc` if first launch hangs.
+The generated config uses each free model's real catalog limits from the local proxy: `muse-ember-1.1-free`, `hy4-flash-free`, and `nemotron-3.5-super-vl-free` get `context: 1048576` (1M-class), `subq-savant-1.4-free` gets `4194304`, and the rest get their catalog caps (200K-262K). Tune these in `~/.config/opencode/opencode.jsonc` if you switch to a bigger model. If you enable the plugin manually, delete it again from `~/.config/opencode/plugins/` and `opencode.jsonc` if first launch hangs.
 
 ## Configuration
 
@@ -249,6 +249,16 @@ curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlim
 ```
 
 The old glibc layer (`glibc-runner`, `$PREFIX/glibc`) is not used by this fork. It is harmless if left in place; remove it manually if you want the space back. Existing `~/.config/opencode` and sessions are reused.
+
+## Update
+
+Existing installs get a one-line notice in the launcher when a newer installer is published (checked at most once per day, cached in `~/.opencode-proot/update-check.json`). Opt out with `OPENCODE_NO_UPDATE_CHECK=1`.
+
+```bash
+opencode update
+```
+
+That re-runs the installer from `main`, which rewrites the launcher and re-normalizes `~/.config/opencode/opencode.jsonc` with the current per-model context limits. Restart OpenCode afterwards.
 
 ## Uninstall
 

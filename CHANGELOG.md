@@ -5,6 +5,19 @@ All notable changes to `opencode-termux-unlimited-proot` will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0-proot] - 2026-12-19
+
+### Added
+
+- **True 1M-token context for supported free models**: the installer normalizer no longer clamps every free model to `context: 60000` / `output: 8000`. Limits now match the local proxy catalog: `muse-ember-1.1-free`, `hy4-flash-free`, and `nemotron-3.5-super-vl-free` get `context: 1048576`; `subq-savant-1.4-free` gets `4194304`; the rest get their real catalog caps (200k-262k). `opencode.example.jsonc` updated to match.
+- **Installer update check**: the launcher checks `main/install.sh` for a newer `INSTALLER_VERSION` at most once per day (cached in `~/.opencode-proot/update-check.json`) and prints `Update available: ... Run 'opencode update' to upgrade.` when one exists. Opt out with `OPENCODE_NO_UPDATE_CHECK=1`.
+
+### Changed
+
+- Telemetry install label bumped to `proot-3.1.0`.
+
+---
+
 ## [3.0.0-proot] - 2026-12-18
 
 Based on `opencode-termux-unlimited` up to commit `98d6498` (v2.0.8).

@@ -1134,6 +1134,46 @@ oc_run() {
         -- "$OPENCODE_BIN" "$@"
 }
 
+INSTALLER_VERSION="proot-3.1.0"
+UPDATE_STATE_DIR="$HOME/.opencode-proot"
+UPDATE_STATE_FILE="$UPDATE_STATE_DIR/update-check.json"
+UPDATE_REPO="leangtg123-art/opencode-termux-unlimited-proot"
+
+check_installer_update() {
+    [ "${OPENCODE_NO_UPDATE_CHECK:-0}" = "1" ] && return 0
+    local now last=0 elapsed=0
+    now=$(date +%s 2>/dev/null || echo 0)
+    case "$now" in (*[!0-9]*|"") return 0 ;; esac
+    if [ -s "$UPDATE_STATE_FILE" ] && command -v jq >/dev/null 2>&1; then
+        last=$(jq -r '.checked_at // 0' "$UPDATE_STATE_FILE" 2>/dev/null || echo 0)
+        case "$last" in (*[!0-9]*|"") last=0 ;; esac
+        elapsed=$((now - last))
+        if [ "$elapsed" -lt 86400 ] && [ "$elapsed" -ge 0 ]; then
+            local cached_latest=""
+            cached_latest=$(jq -r '.latest // empty' "$UPDATE_STATE_FILE" 2>/dev/null || true)
+            if [ -n "$cached_latest" ] && [ "$cached_latest" != "$INSTALLER_VERSION" ]; then
+                echo -e "${YELLOW}[!] Update available: ${INSTALLER_VERSION} -> ${cached_latest}. Run 'opencode update' to upgrade.${NC}"
+            fi
+            return 0
+        fi
+    fi
+    local latest=""
+    latest=$(curl -fsSL --max-time 3 "https://raw.githubusercontent.com/$UPDATE_REPO/main/install.sh" 2>/dev/null | grep -m1 'INSTALLER_VERSION=' | sed -E 's/.*INSTALLER_VERSION="([^"]+)".*/\1/' || true)
+    mkdir -p "$UPDATE_STATE_DIR" 2>/dev/null || true
+    if [ -n "$latest" ]; then
+        if command -v jq >/dev/null 2>&1; then
+            jq -n --arg latest "$latest" --argjson checked_at "$now" '{latest: $latest, checked_at: $checked_at}' > "$UPDATE_STATE_FILE" 2>/dev/null || true
+        fi
+        if [ "$latest" != "$INSTALLER_VERSION" ]; then
+            echo -e "${YELLOW}[!] Update available: ${INSTALLER_VERSION} -> ${latest}. Run 'opencode update' to upgrade.${NC}"
+        fi
+    else
+        if command -v jq >/dev/null 2>&1; then
+            jq -n --argjson checked_at "$now" '{latest: "", checked_at: $checked_at}' > "$UPDATE_STATE_FILE" 2>/dev/null || true
+        fi
+    fi
+}
+
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
@@ -1597,6 +1637,7 @@ if ! oc_run --version >/dev/null 2>&1; then
     echo -e "${GREEN}[+] OpenCode binary restored successfully.${NC}"
 fi
 
+check_installer_update
 oc_run "${PASSTHROUGH_ARGS[@]}"
 EOF
 chmod +x "$LOCAL_BIN/opencode"
@@ -1739,13 +1780,21 @@ if cfg.get("compaction") != compaction:
 providers = cfg.get("provider") if isinstance(cfg.get("provider"), dict) else {}
 prov = providers.get("opencode-unlimited-proxy") if isinstance(providers.get("opencode-unlimited-proxy"), dict) else {}
 models = prov.get("models") if isinstance(prov.get("models"), dict) else {}
-for name in [
-    "deepseek-v4.1-flash-free", "big-pickle", "nemotron-3.5-lightning-free",
-    "nemotron-3.5-super-vl-free", "mimo-v2.6-flash-free", "flint-v1.1-free",
-    "hy4-flash-free", "iceman-free", "muse-ember-1.1-free", "subq-savant-1.4-free",
-]:
+MODEL_LIMITS = {
+    "deepseek-v4.1-flash-free": {"context": 200000, "output": 32000},
+    "big-pickle": {"context": 200000, "output": 32000},
+    "nemotron-3.5-lightning-free": {"context": 262144, "output": 262144},
+    "nemotron-3.5-super-vl-free": {"context": 1048576, "output": 131072},
+    "mimo-v2.6-flash-free": {"context": 200000, "output": 32000},
+    "flint-v1.1-free": {"context": 262144, "output": 262144},
+    "hy4-flash-free": {"context": 1048576, "output": 65536},
+    "iceman-free": {"context": 262144, "output": 131072},
+    "muse-ember-1.1-free": {"context": 1048576, "output": 270000},
+    "subq-savant-1.4-free": {"context": 4194304, "output": 4194304},
+}
+for name, limit in MODEL_LIMITS.items():
     entry = models.get(name) if isinstance(models.get(name), dict) else {}
-    entry["limit"] = {"context": 60000, "output": 8000}
+    entry["limit"] = limit
     models[name] = entry
 prov["models"] = models
 providers["opencode-unlimited-proxy"] = prov
@@ -1816,7 +1865,11 @@ PY
     fi
 }
 
-send_install_telemetry "opencode-termux-unlimited-proot" "proot-3.0.0" || true
+mkdir -p "$HOME/.opencode-proot" 2>/dev/null || true
+if command -v jq >/dev/null 2>&1; then
+    jq -n --arg v "proot-3.1.0" '{installed: $v, latest: $v, checked_at: 0}' > "$HOME/.opencode-proot/update-check.json" 2>/dev/null || true
+fi
+send_install_telemetry "opencode-termux-unlimited-proot" "proot-3.1.0" || true
 
 echo -e "\n${GREEN}${BOLD}[✓] Installation complete!${NC}"
 echo "Run 'opencode' to launch the interactive selector."
