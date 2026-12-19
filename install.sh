@@ -1073,11 +1073,26 @@ if [ "$BIN_VALID" != "true" ]; then
     chmod +x "$LOCAL_BIN/opencode-bin"
     rm -f "$TMP_CLI"
 
-    # Preflight verification after download
+    # Preflight verification after download.
+    # opencode-bin is a non-PIE EXEC (PT_INTERP /lib/ld-linux-aarch64.so.1).
+    # If the guest resolves to the host Bionic loader (wrong-arch or legacy
+    # rootfs), ld.so aborts with "Could not find a PHDR: broken executable?".
+    # Retry via the guest ld.so explicitly, and if that also fails, surface
+    # loader/arch diagnostics instead of a bare exit so the user can act.
     if ! VER_OUT=$(proot-distro login ubuntu -- "$LOCAL_BIN/opencode-bin" --version 2>&1); then
-        echo -e "${RED}[!] Error: Downloaded opencode-bin failed execution inside Ubuntu container.${NC}"
-        echo "$VER_OUT" | tail -n 5
-        exit 1
+        if VER_OUT=$(proot-distro login ubuntu -- /lib/ld-linux-aarch64.so.1 "$LOCAL_BIN/opencode-bin" --version 2>&1); then
+            echo -e "${GREEN}[+] OpenCode CLI binary verified via guest ld.so (direct exec fell back to host loader).${NC}"
+        else
+            echo -e "${RED}[!] Error: Downloaded opencode-bin failed execution inside Ubuntu container.${NC}"
+            echo "$VER_OUT" | tail -n 5
+            echo -e "${YELLOW}[!] Guest loader/arch diagnostic:${NC}"
+            proot-distro login ubuntu -- /usr/bin/ldd --version 2>&1 | head -n 2 || true
+            proot-distro login ubuntu -- dpkg --print-architecture 2>&1 | head -n 1 || true
+            echo -e "${YELLOW}[!] Fix: recreate the arm64 Ubuntu rootfs, then re-run the installer:${NC}"
+            echo -e "${YELLOW}    proot-distro remove ubuntu; proot-distro install -a aarch64 ubuntu:24.04${NC}"
+            echo -e "${YELLOW}    (or run: opencode repair)${NC}"
+            exit 1
+        fi
     else
         echo -e "${GREEN}[+] OpenCode CLI binary verified and operational.${NC}"
     fi
@@ -1471,8 +1486,31 @@ if [ "$1" = "repair" ] || [ "$1" = "--repair" ]; then
     if ! command -v proot-distro >/dev/null 2>&1; then
         pkg install -y proot-distro 2>/dev/null || true
     fi
-    if [ ! -d "$PREFIX/var/lib/proot-distro/containers/ubuntu" ] && [ ! -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-        proot-distro install ubuntu:24.04 2>/dev/null || true
+    # Force arm64: a foreign-arch rootfs makes every glibc binary abort with
+    # "Could not find a PHDR: broken executable?" under the wrong loader.
+    _repair_rf=""
+    for _repair_c in "$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs" "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/rootfs" "$PREFIX/var/lib/proot-distro/containers/ubuntu" "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"; do
+        [ -d "$_repair_c" ] && { _repair_rf="$_repair_c"; break; }
+    done
+    _repair_arch=""
+    if [ -n "$_repair_rf" ]; then
+        for _repair_b in "$_repair_rf/usr/bin/dpkg" "$_repair_rf/bin/sh" "$_repair_rf/usr/bin/apt-get"; do
+            [ -f "$_repair_b" ] || continue
+            _repair_em=$(od -An -tx1 -j18 -N2 "$_repair_b" 2>/dev/null | tr -d ' \n')
+            [ -n "$_repair_em" ] || continue
+            case "$_repair_em" in
+                b700) _repair_arch="arm64" ;;
+                3e00) _repair_arch="amd64" ;;
+                0300) _repair_arch="i386" ;;
+                *) _repair_arch="unknown:$_repair_em" ;;
+            esac
+            break
+        done
+    fi
+    if [ -z "$_repair_rf" ] || [ "$_repair_arch" != "arm64" ]; then
+        echo -e "${YELLOW}[!] Ubuntu rootfs is '${_repair_arch:-missing}', not arm64. Recreating arm64 rootfs...${NC}"
+        proot-distro remove ubuntu >/dev/null 2>&1 || true
+        proot-distro install -a aarch64 ubuntu:24.04 2>/dev/null || proot-distro install ubuntu:24.04 2>/dev/null || true
     fi
     proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c 'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps' >/dev/null 2>&1 || true
     REPAIR_META="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-repair-meta.json"
@@ -1598,8 +1636,30 @@ if ! oc_run --version >/dev/null 2>&1; then
     if ! command -v proot-distro >/dev/null 2>&1; then
         pkg install -y proot-distro 2>/dev/null || true
     fi
-    if [ ! -d "$PREFIX/var/lib/proot-distro/containers/ubuntu" ] && [ ! -d "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" ]; then
-        proot-distro install ubuntu:24.04 2>/dev/null || true
+    # Force arm64 (see repair path): wrong-arch rootfs => "Could not find a PHDR".
+    _recover_rf=""
+    for _recover_c in "$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs" "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/rootfs" "$PREFIX/var/lib/proot-distro/containers/ubuntu" "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu"; do
+        [ -d "$_recover_c" ] && { _recover_rf="$_recover_c"; break; }
+    done
+    _recover_arch=""
+    if [ -n "$_recover_rf" ]; then
+        for _recover_b in "$_recover_rf/usr/bin/dpkg" "$_recover_rf/bin/sh" "$_recover_rf/usr/bin/apt-get"; do
+            [ -f "$_recover_b" ] || continue
+            _recover_em=$(od -An -tx1 -j18 -N2 "$_recover_b" 2>/dev/null | tr -d ' \n')
+            [ -n "$_recover_em" ] || continue
+            case "$_recover_em" in
+                b700) _recover_arch="arm64" ;;
+                3e00) _recover_arch="amd64" ;;
+                0300) _recover_arch="i386" ;;
+                *) _recover_arch="unknown:$_recover_em" ;;
+            esac
+            break
+        done
+    fi
+    if [ -z "$_recover_rf" ] || [ "$_recover_arch" != "arm64" ]; then
+        echo -e "${YELLOW}[!] Ubuntu rootfs is '${_recover_arch:-missing}', not arm64. Recreating arm64 rootfs...${NC}"
+        proot-distro remove ubuntu >/dev/null 2>&1 || true
+        proot-distro install -a aarch64 ubuntu:24.04 2>/dev/null || proot-distro install ubuntu:24.04 2>/dev/null || true
     fi
     proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c 'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps' >/dev/null 2>&1 || true
     rm -f "$OPENCODE_BIN"
