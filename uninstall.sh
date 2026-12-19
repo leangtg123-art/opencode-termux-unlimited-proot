@@ -2,7 +2,7 @@
 # OpenCode Termux Unlimited (proot) Uninstaller
 # Clean removal of binaries, daemons, proxies, and the Ubuntu proot container
 
-set -e
+set -euo pipefail
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'

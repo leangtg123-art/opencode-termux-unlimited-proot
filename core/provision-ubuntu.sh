@@ -72,13 +72,16 @@ ensure_rootfs() {
 check_glibc_loader() {
     local output first_line
     status_info "Checking guest dynamic loader (expect GNU libc)"
-    output="$( { proot-distro login "$PROOT_CONTAINER" -- /usr/bin/ldd --version 2>&1 || true; } | head -n1 )"
-    first_line="${output%%$'\n'*}"
-    if printf '%s\n' "$first_line" | grep -qiE 'Android|bionic'; then
-        die "Guest loader is Android/bionic, not GNU glibc: ${first_line:-<empty>}"
+    # FULL output scan, not head -n1: proot-distro 5.3.0 emits a
+    # "can't sanitize binding /proc/self/fd/0" warning on stderr that
+    # becomes line 1 and false-fails a healthy glibc guest.
+    output="$(proot-distro login "$PROOT_CONTAINER" -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG /usr/bin/ldd --version 2>&1 || true)"
+    first_line="$(printf '%s\n' "$output" | grep -iE 'GNU libc|GLIBC' | head -n1 || true)"
+    if ! printf '%s\n' "$output" | grep -qiE 'GNU libc|GLIBC'; then
+        die "Guest loader is not GNU glibc: ${first_line:-<empty/no glibc banner>}"
     fi
-    if ! printf '%s\n' "$first_line" | grep -qiE 'GNU libc|GLIBC'; then
-        die "Guest loader is not GNU glibc: ${first_line:-<empty>}"
+    if printf '%s\n' "$output" | grep -qiE 'Android|bionic' && ! printf '%s\n' "$output" | grep -qiE 'GNU libc|GLIBC'; then
+        die "Guest loader is Android/bionic, not GNU glibc: ${first_line:-<empty>}"
     fi
     status_ok "Guest loader: $first_line"
 }
@@ -105,13 +108,13 @@ provision_packages() {
     local pkgs='bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps'
     status_info "Provisioning packages inside $PROOT_CONTAINER"
     if ! proot-distro login "$PROOT_CONTAINER" -- \
-        env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c \
+        env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG DEBIAN_FRONTEND=noninteractive bash -c \
         "apt-get update && apt-get install -y --no-install-recommends $pkgs" \
         >"$log_file" 2>&1; then
         status_warn "First provisioning attempt failed; retrying with IPv4 + fresh DNS"
         ensure_resolv
         if ! proot-distro login "$PROOT_CONTAINER" -- \
-            env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c \
+            env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG DEBIAN_FRONTEND=noninteractive bash -c \
             "apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends $pkgs" \
             >"$log_file" 2>&1; then
             tail -n 25 "$log_file" >&2 || true

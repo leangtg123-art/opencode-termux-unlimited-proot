@@ -1,22 +1,13 @@
-# Device Fixes (per-device support)
+# Device Fixes (one-liners)
 
-Fixes di folder ini HANYA jalan kalau user-nya sendiri yang ngetik:
+A fix here is delivered as a single line the user pastes:
 
-    opencode support-fix <nama-device>
+    curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/device-fixes/<nama>.sh | bash
 
-Alur support per orang:
+Flow: user runs `diagnose.sh` (see repo root) and pastes the bundle ->
+maintainer writes `device-fixes/<nama>.sh` -> push -> user pastes the line
+above. No registry, no token, no daemon, no auto-connect.
 
-1. User error -> maintainer minta nama device (alias yang user pilih sendiri).
-2. User: `opencode support` (sekali) -> nama + token acak disimpan di
-   `~/.config/opencode/support.json`, diagnosa (doctor + device info) terkirim
-   ke Discord maintainer lewat webhook yang sama dengan telemetry installer.
-3. Maintainer tulis `device-fixes/<nama>.sh` di repo ini, push ke `main`.
-4. User: `opencode support-fix <nama>` -> script di-download, di-preview,
-   jalan HANYA setelah user jawab `y` di prompt.
-
-Tidak ada daemon, tidak ada auto-connect, tidak ada eksekusi tanpa perintah
-user. Nama device bebas (huruf/angka/`.`/`-`/`_`), bukan serial/IMEI.
-Contoh nama: `pixel7-lab`, `samsung-a54`, `user-phdr-01`.
-
-File di folder ini harus idempotent dan aman di-re-run. Jangan taruh secret,
-token user, atau data pribadi di file fix.
+Filename `<nama>` is a case label (letters/digits/./-/_), not a serial.
+Scripts must be idempotent and safe to re-run. Never put secrets, tokens,
+or personal data in a fix file.

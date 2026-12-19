@@ -10,7 +10,7 @@
   <img alt="arch" src="https://img.shields.io/badge/arch-aarch64-0d1117">
   <img alt="runtime" src="https://img.shields.io/badge/runtime-proot%20%7C%20Ubuntu%2024.04-0d1117">
   <img alt="bash" src="https://img.shields.io/badge/shell-bash-0d1117">
-  <img alt="version" src="https://img.shields.io/badge/version-3.1.0--proot-0d1117">
+  <img alt="version" src="https://img.shields.io/badge/version-3.2.0--proot-0d1117">
 </p>
 
 <p align="center">
@@ -73,8 +73,10 @@ Both proxies bind `127.0.0.1` on the Termux side. `proot` does not isolate the n
 ## Install
 
 ```bash
-curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/install.sh | bash
+curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/v3.2.0-proot/install.sh | bash
 ```
+
+> Pinned to an immutable tag on purpose: the `main` branch URL is mutable and can serve a stale cached copy after a push. After this one-time install, updates arrive automatically — when you exit and reopen `opencode`, the launcher checks for a newer tagged release and prompts `[Y] update / [s] skip this version / [Enter] defer`. Manual equivalent: `opencode update`, rollback with `opencode update --rollback`.
 
 The installer:
 
@@ -118,7 +120,8 @@ The launcher starts the proxy if it isn't up, waits for `/healthz`, repairs a co
 | `opencode run "..."` | Pass a prompt straight to the CLI (mode 1) |
 | `opencode doctor` | Diagnose rootfs, shared HOME, binary, proxies, DNS, config |
 | `opencode repair` | Purge a broken binary and re-run the installer pipeline |
-| `opencode update` / `upgrade` | Pull the latest installer and re-apply |
+| `opencode update` / `upgrade` | Transactionally update to the latest tagged release (prompted automatically on launch when a newer version exists) |
+| `opencode update --rollback` | Restore config/binary from the last update backup |
 | `opencode uninstall` | Launch the uninstaller |
 | `opencode-proxy {start\|stop\|kill\|restart\|status\|test\|logs}` | Free-tier proxy manager |
 | `openrouter-bridge {start\|stop\|restart\|status\|test\|logs}` | OpenRouter bridge manager |
@@ -309,9 +312,19 @@ dulu untuk kamu review, dan baru dijalankan setelah kamu jawab `y`.
 Tidak ada koneksi otomatis atau eksekusi latar belakang — semua lewat
 perintah yang kamu ketik sendiri.
 
+## Diagnostics (when install breaks)
+
+Run the standalone diagnoser — it works even before `opencode` is installed, installs nothing, and never uploads anything:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/diagnose.sh | bash
+```
+
+It writes `~/.opencode-proot/diag-<id>.txt` and prints a short summary. Paste that file to the maintainer. Fixes are delivered as one-liners, e.g. `curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/device-fixes/<nama>.sh | bash`. Failed installs also print a `Diag ID` and (unless opted out) report a categorized error (`ENV_*`, `NET_*`, `PROOT_*`, `BIN_*`, `SVC_*`, `CFG_*`, `UPD_*`) so field failures are visible instead of silent.
+
 ## Telemetry
 
-On install, a small anonymous ping is sent to the project's private Discord channel: a random install ID, device manufacturer/model, Android version/SDK, and CPU architecture. No account, phone number, IMEI, serial, or IP is collected by the script. Opt out with:
+On install, a small anonymous ping is sent to the project's private Discord channel: a random install ID, device manufacturer/model, Android version/SDK, and CPU architecture. No account, phone number, IMEI, serial, or IP is collected by the script. Opt out persistently with `touch ~/.opencode-proot/no-telemetry`, or per-run with:
 
 ```bash
 OPENCODE_NO_TELEMETRY=1 bash install.sh

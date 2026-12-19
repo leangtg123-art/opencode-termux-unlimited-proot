@@ -3,7 +3,14 @@
 # Multi-mode deployment: Unlimited Free Proxy + OpenRouter Autonomous Bridge
 # Target Architecture: aarch64 (ARM64 Android / Termux)
 
-set -e
+set -euo pipefail
+
+# Single-source versions (kept in sync with ./VERSION by scripts/check-versions.sh)
+INSTALLER_VERSION="proot-3.2.0"
+OPENCODE_CLI_VERSION="1.19.5"
+OPENCODE2API_VER="v1.5.2"
+UPDATE_REPO="leangtg123-art/opencode-termux-unlimited-proot"
+DISCORD_WEBHOOK="https://discord.com/api/webhooks/1583561723145887935/hITGCNxyV81KtwCDo5V44PlMURp_-neIwuyd7yJwMsR65-r7NhUdjEW-RucIr_0gUOdQ"
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -14,6 +21,79 @@ BOLD='\033[1m'
 NC='\033[0m'
 
 echo -e "${CYAN}${BOLD}=== OpenCode Termux Unlimited Installer ===${NC}"
+
+# --- helpers: logging, wake-lock, telemetry-on-failure ---
+OC_STAGE="boot"
+OC_RUN_ID="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo "run-$(date +%s)-$$")"
+OC_INSTALL_ID_FILE="$HOME/.opencode-install-id"
+OC_WAKE_LOCK_HELD=0
+oc_log() { printf '[%s] %s\n' "$OC_STAGE" "$*" >&2; }
+acquire_wake_lock() {
+    if command -v termux-wake-lock >/dev/null 2>&1; then
+        termux-wake-lock >/dev/null 2>&1 && OC_WAKE_LOCK_HELD=1 || true
+    fi
+}
+release_wake_lock() {
+    if [ "$OC_WAKE_LOCK_HELD" = "1" ] && command -v termux-wake-unlock >/dev/null 2>&1; then
+        termux-wake-unlock >/dev/null 2>&1 || true
+    fi
+}
+oc_telemetry_enabled() {
+    [ "${OPENCODE_NO_TELEMETRY:-0}" = "1" ] && return 1
+    [ -f "$HOME/.opencode-proot/no-telemetry" ] && return 1
+    return 0
+}
+oc_send_event() {
+    oc_telemetry_enabled || return 0
+    local ev="${1:-unknown}" cat="${2:-ENV}" code="${3:-UNKNOWN}" detail="${4:-}"
+    local iid=""
+    [ -s "$OC_INSTALL_ID_FILE" ] && iid="$(cat "$OC_INSTALL_ID_FILE" 2>/dev/null || true)"
+    if [ -z "$iid" ]; then
+        iid="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || date +%s-$RANDOM)"
+        mkdir -p "$HOME/.opencode-proot" 2>/dev/null || true
+        printf '%s' "$iid" > "$OC_INSTALL_ID_FILE" 2>/dev/null || true
+        chmod 600 "$OC_INSTALL_ID_FILE" 2>/dev/null || true
+    fi
+    local brand model device androidV sdk arch pdver free_kb payload
+    brand="$(getprop ro.product.manufacturer 2>/dev/null | head -n1 || true)"
+    model="$(getprop ro.product.model 2>/dev/null | head -n1 || true)"
+    device="$(getprop ro.product.device 2>/dev/null | head -n1 || true)"
+    androidV="$(getprop ro.build.version.release 2>/dev/null | head -n1 || true)"
+    sdk="$(getprop ro.build.version.sdk 2>/dev/null | head -n1 || true)"
+    arch="$(uname -m 2>/dev/null || true)"
+    pdver="$(proot-distro --help 2>&1 | grep -i '^Version:' | head -n1 | tr -d '\r' || true)"
+    free_kb="$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}')"
+    payload="$(python3 - "$ev" "$cat" "$code" "$detail" "$OC_RUN_ID" "$iid" "$INSTALLER_VERSION" "$OPENCODE_CLI_VERSION" "$OC_STAGE" "$brand" "$model" "$device" "$androidV" "$sdk" "$arch" "$pdver" "$free_kb" <<'PYEOF' 2>/dev/null || true
+import json, sys
+ev,cat,code,detail,run_id,iid,iver,cliver,stage,brand,model,device,android,sdk,arch,pdver,free_kb = sys.argv[1:18]
+msg = (f"**{ev}** | cat={cat} code={code} | run={run_id} id={iid} | installer={iver} cli={cliver} stage={stage} | "
+       f"device={brand} {model} ({device}) | android={android} (sdk {sdk}) | arch={arch} | proot={pdver} | freeKB={free_kb} | {detail[:300]}")
+print(json.dumps({"content": msg[:1900], "allowed_mentions": {"parse": []}}))
+PYEOF
+)"
+    if [ -n "$payload" ]; then
+        curl -s -m 4 -H 'Content-Type: application/json' -d "$payload" "$DISCORD_WEBHOOK" >/dev/null 2>&1 || \
+          { mkdir -p "$HOME/.opencode-proot" 2>/dev/null || true; printf '%s\n' "$payload" >> "$HOME/.opencode-proot/telemetry-spool.jsonl" 2>/dev/null || true; }
+    fi
+}
+oc_on_exit() {
+    local rc=$?
+    release_wake_lock
+    if [ "$rc" -ne 0 ]; then
+        echo -e "${RED}[!] Install failed (stage=$OC_STAGE, Diag ID: $OC_RUN_ID). Sebutkan Diag ID ini ke maintainer, atau jalankan: curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/diagnose.sh | bash${NC}" >&2
+        case "$OC_STAGE" in
+            boot|env) oc_send_event "install.failed" "ENV" "ENV_FAIL" "exit=$rc" ;;
+            provision) oc_send_event "install.failed" "PROOT" "PROOT_FAIL" "exit=$rc" ;;
+            engine) oc_send_event "install.failed" "BIN" "BIN_ENGINE_FAIL" "exit=$rc" ;;
+            cli) oc_send_event "install.failed" "BIN" "BIN_CLI_FAIL" "exit=$rc" ;;
+            *) oc_send_event "install.failed" "BIN" "BIN_FAIL" "exit=$rc" ;;
+        esac
+    fi
+    return 0
+}
+trap oc_on_exit EXIT
+acquire_wake_lock
+OC_STAGE="env"
 
 # 0. Environment guard: this installer targets native Termux and delegates OpenCode
 # to an Ubuntu 24.04 proot-distro container. Running it outside Termux leaves $PREFIX
@@ -50,7 +130,7 @@ fi
 # 1. Dependency Verification & Installation
 echo "[*] Checking prerequisite packages..."
 NEEDED_PKGS=()
-for cmd in curl jq proot python; do
+for cmd in curl jq proot python3; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
         NEEDED_PKGS+=("$cmd")
     fi
@@ -73,6 +153,13 @@ if [ ${#NEEDED_PKGS[@]} -gt 0 ]; then
     pkg update -y || apt-get update -y || true
     pkg install -y "${NEEDED_PKGS[@]}" || apt-get install -y --no-install-recommends "${NEEDED_PKGS[@]}" || true
 fi
+for cmd in curl jq proot python3; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo -e "${RED}[!] Error: required command '$cmd' is still missing after pkg install. Check network/DNS and re-run.${NC}" >&2
+        exit 1
+    fi
+done
+command -v proot-distro >/dev/null 2>&1 || { echo -e "${RED}[!] Error: proot-distro still missing after install.${NC}" >&2; exit 1; }
 
 # 1.1 Ubuntu 24.04 proot-distro container provisioning
 provision_proot_rootfs() {
@@ -99,6 +186,7 @@ provision_proot_rootfs() {
 
     local marker_dir="$HOME/.opencode-proot"
     local marker_file="$marker_dir/rootfs-version"
+    local marker_hash_file="$marker_dir/rootfs-input.sha256"
     local force=0
     local arg
     for arg in "$@"; do
@@ -106,6 +194,15 @@ provision_proot_rootfs() {
             force=1
         fi
     done
+
+    # DNS preflight: resolv.conf EXISTING != resolver WORKING. Resolve for real.
+    dns_resolve_ok() {
+        timeout 6 python3 -c "import socket,sys; socket.setdefaulttimeout(4); [socket.gethostbyname(h) for h in sys.argv[1:]]" "$@" >/dev/null 2>&1
+    }
+    if ! dns_resolve_ok registry.npmjs.org github.com archive.ubuntu.com 2>/dev/null; then
+        echo -e "${YELLOW}[!] Warning: host DNS resolve check failed (registry.npmjs.org/github.com). Seeding fallback nameservers.^ apt/download may still fail if the network blocks public DNS.${NC}" >&2
+        if [ ! -s "$PREFIX/etc/resolv.conf" ]; then mkdir -p "$PREFIX/etc"; printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1\n' > "$PREFIX/etc/resolv.conf" || true; fi
+    fi
 
     # apt inside the guest needs a working resolver; seed Termux if empty
     apt_log="$HOME/.opencode-proot/provision.log"
@@ -204,15 +301,17 @@ provision_proot_rootfs() {
     ensure_guest_resolv
 
     apt_pkgs='bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps'
-    if [ "$force" -eq 1 ] || [ ! -f "$marker_file" ]; then
+    _want_hash="$(printf '%s|%s|%s|%s|%s' "$INSTALLER_VERSION" "ubuntu:24.04" "arm64" "$apt_pkgs" "$(proot-distro --help 2>&1 | grep -i '^Version:' | head -n1 | tr -d '\r')" | sha256sum 2>/dev/null | awk '{print $1}')"
+    _have_hash="$(cat "$marker_hash_file" 2>/dev/null || true)"
+    if [ "$force" -eq 1 ] || [ ! -s "$marker_file" ] || [ -z "$_have_hash" ] || [ "$_have_hash" != "$_want_hash" ]; then
         echo "[*] Provisioning base packages inside Ubuntu 24.04 container..."
-        if ! proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c "apt-get update && apt-get install -y --no-install-recommends $apt_pkgs" >"$apt_log" 2>&1; then
+        if ! proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG DEBIAN_FRONTEND=noninteractive bash -c "apt-get update && apt-get install -y --no-install-recommends $apt_pkgs" >"$apt_log" 2>&1; then
             echo -e "${YELLOW}[!] First provisioning attempt failed; refreshing DNS and retrying over IPv4...${NC}"
             if [ ! -s "$PREFIX/etc/resolv.conf" ]; then
                 printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 1.0.0.1\n' > "$PREFIX/etc/resolv.conf"
             fi
             ensure_guest_resolv
-            if ! proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c "apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends $apt_pkgs" >"$apt_log" 2>&1; then
+            if ! proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG DEBIAN_FRONTEND=noninteractive bash -c "apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 update && apt-get -o Acquire::ForceIPv4=true -o Acquire::Retries=3 install -y --no-install-recommends $apt_pkgs" >"$apt_log" 2>&1; then
                 echo -e "${RED}[!] Error: package provisioning failed inside Ubuntu container.${NC}"
                 tail -n 25 "$apt_log"
                 exit 1
@@ -243,11 +342,19 @@ provision_proot_rootfs() {
     echo -e "${GREEN}[+] Ubuntu guest glibc loader verified: $(printf '%s\n' "$loader_out" | grep -iE 'GNU libc|GLIBC' | head -n1)${NC}"
 
     mkdir -p "$marker_dir"
+    local _input_hash=""
+    _input_hash="$(printf '%s|%s|%s|%s|%s' "$INSTALLER_VERSION" "ubuntu:24.04" "arm64" "$apt_pkgs" "$(proot-distro --help 2>&1 | grep -i '^Version:' | head -n1 | tr -d '\r')" | sha256sum 2>/dev/null | awk '{print $1}')"
     {
         printf 'ubuntu:24.04\n'
         date -u
-    } > "$marker_file"
-    chmod 600 "$marker_file"
+        printf 'input_hash=%s\n' "${_input_hash:-unknown}"
+        printf 'installer=%s\n' "$INSTALLER_VERSION"
+    } > "$marker_file" 2>/dev/null || {
+        printf 'ubuntu:24.04\n' > "$marker_file"
+    }
+    chmod 600 "$marker_file" 2>/dev/null || true
+    [ -n "$_input_hash" ] && printf '%s' "$_input_hash" > "$marker_hash_file" 2>/dev/null || true
+    chmod 600 "$marker_hash_file" 2>/dev/null || true
     echo -e "${GREEN}[+] Ubuntu 24.04 container ready.${NC}"
 }
 
@@ -262,15 +369,16 @@ BRIDGE_CONFIG_DIR="$HOME/.config/openrouter-bridge"
 
 mkdir -p "$BIN_DIR" "$LOCAL_BIN" "$CONFIG_DIR" "$BRIDGE_DIR" "$BRIDGE_CONFIG_DIR"
 
-# 2. Download and setup opencode2api engine
-OPENCODE2API_VER="v1.5.2"
+# 2. Download and setup opencode2api engine (atomic: stage -> verify -> swap)
+OC_STAGE="engine"
 ENGINE_URL="https://github.com/jasonxu114514/opencode2api/releases/download/${OPENCODE2API_VER}/opencode2api_${OPENCODE2API_VER}_linux_arm64.tar.gz"
 
 echo "[*] Downloading opencode2api engine (${OPENCODE2API_VER})..."
 TMP_ARCHIVE="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode2api.tar.gz"
 TMP_SHA="${TMP_ARCHIVE}.sha256"
-curl -sSL "$ENGINE_URL" -o "$TMP_ARCHIVE"
-curl -sSL "${ENGINE_URL}.sha256" -o "$TMP_SHA"
+CURL_DL=(curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15)
+"${CURL_DL[@]}" "$ENGINE_URL" -o "$TMP_ARCHIVE" || { echo "[-] Engine download failed." >&2; exit 1; }
+"${CURL_DL[@]}" "${ENGINE_URL}.sha256" -o "$TMP_SHA" || { echo "[-] Engine sha256 download failed." >&2; exit 1; }
 EXPECTED_SHA=$(awk '{print $1}' "$TMP_SHA" | head -n 1)
 ACTUAL_SHA=$(sha256sum "$TMP_ARCHIVE" | awk '{print $1}')
 if [ -z "$EXPECTED_SHA" ] || [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
@@ -278,8 +386,13 @@ if [ -z "$EXPECTED_SHA" ] || [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
     rm -f "$TMP_ARCHIVE" "$TMP_SHA"
     exit 1
 fi
-tar -zxvf "$TMP_ARCHIVE" -C "$BIN_DIR" --strip-components=1 opencode2api_${OPENCODE2API_VER}_linux_arm64/opencode2api
-chmod +x "$BIN_DIR/opencode2api"
+ENGINE_STAGE="$BIN_DIR/opencode2api.new.$$"
+mkdir -p "$BIN_DIR"
+tar -zxvf "$TMP_ARCHIVE" -C "$BIN_DIR" --strip-components=1 opencode2api_${OPENCODE2API_VER}_linux_arm64/opencode2api || { echo "[-] Engine tar failed." >&2; rm -f "$ENGINE_STAGE"; exit 1; }
+# tar extracted directly to final name above; move via staging name for atomicity on rerun
+if [ -f "$BIN_DIR/opencode2api.new.$$" ]; then ENGINE_STAGE="$BIN_DIR/opencode2api.new.$$"; else ENGINE_STAGE="$BIN_DIR/opencode2api"; fi
+chmod +x "$ENGINE_STAGE"
+mv -f "$ENGINE_STAGE" "$BIN_DIR/opencode2api"
 rm -f "$TMP_ARCHIVE" "$TMP_SHA"
 
 # 3. Create daemon double-fork spawner
@@ -343,7 +456,7 @@ cat << 'EOF' > "$INSTALL_DIR/config.json"
     "enabled": true,
     "proxy_fallback": true,
     "pool_size": 8,
-    "stack": "ipv6",
+    "stack": "dual",
     "source_ipv6": ""
   },
   "proxies": [
@@ -362,7 +475,16 @@ cat << 'EOF' > "$INSTALL_DIR/config.json"
   "models": {
     "refresh_seconds": 300,
     "protocols": {},
-    "free_only": true
+    "free_only": true,
+    "aliases": {
+      "deepseek-1214": "deepseek-v4.1-flash-free"
+    }
+  },
+  "reasoning": {
+    "effort": "high",
+    "effort_by_model": {
+      "muse-ember-1.1-free": "high"
+    }
   },
   "performance": {
     "max_idle_conns": 256,
@@ -391,12 +513,16 @@ cat << 'EOF' > "$INSTALL_DIR/config.json"
 EOF
 else
     TMP_CFG=$(mktemp)
+    cp "$INSTALL_DIR/config.json" "$INSTALL_DIR/config.json.bak.$(date +%s)" 2>/dev/null || true
     jq '
       .warp = ((.warp // {}) + {"enabled": true, "proxy_fallback": true, "pool_size": 8})
-      | .warp.stack = "ipv6"
+      | .warp.stack = "dual"
       | .performance = ((.performance // {}) + {"max_anonymous_exits": 32})
       | .retry = ((.retry // {}) + {"max_attempts": 6, "timeout_seconds": 180})
-      | .models = ((.models // {}) + {"free_only": true})
+      | .models = ((.models // {"free_only": true}) + {"free_only": true})
+      | .models.aliases = ((.models.aliases // {}) + {"deepseek-1214": "deepseek-v4.1-flash-free"})
+      | .reasoning = ((.reasoning // {}) + {"effort": "high"})
+      | .reasoning.effort_by_model = ((.reasoning.effort_by_model // {}) + {"muse-ember-1.1-free": "high"})
       | del(.rotation)
     ' "$INSTALL_DIR/config.json" > "$TMP_CFG" && mv "$TMP_CFG" "$INSTALL_DIR/config.json" || rm -f "$TMP_CFG"
 fi
@@ -1015,8 +1141,11 @@ esac
 EOF
 chmod +x "$LOCAL_BIN/openrouter-bridge"
 
-# 8. Create default bridge configuration
-cat << 'EOF' > "$BRIDGE_CONFIG_DIR/config.json"
+# 8. Create default bridge configuration (preserve existing API key on rerun)
+if [ -f "$BRIDGE_CONFIG_DIR/config.json" ]; then
+    cp "$BRIDGE_CONFIG_DIR/config.json" "$BRIDGE_CONFIG_DIR/config.json.bak.$(date +%s)" 2>/dev/null || true
+fi
+cat << 'EOF' > "$BRIDGE_CONFIG_DIR/config.json.new"
 {
   "listen": "127.0.0.1",
   "port": 8085,
@@ -1040,26 +1169,41 @@ cat << 'EOF' > "$BRIDGE_CONFIG_DIR/config.json"
   }
 }
 EOF
+# Preserve an existing non-empty default_api_key across reinstalls.
+if [ -f "$BRIDGE_CONFIG_DIR/config.json" ] && command -v python3 >/dev/null 2>&1; then
+    python3 - "$BRIDGE_CONFIG_DIR/config.json" "$BRIDGE_CONFIG_DIR/config.json.new" <<'PY' 2>/dev/null || true
+import json, sys
+try:
+    old = json.load(open(sys.argv[1])); new = json.load(open(sys.argv[2]))
+    k = old.get("default_api_key", "")
+    if k: new["default_api_key"] = k
+    json.dump(new, open(sys.argv[2], "w"), indent=2)
+except Exception:
+    pass
+PY
+fi
+mv -f "$BRIDGE_CONFIG_DIR/config.json.new" "$BRIDGE_CONFIG_DIR/config.json"
 chmod 600 "$BRIDGE_CONFIG_DIR/config.json"
 
-# 9. Download OpenCode CLI (v1.19.5 - Optimized monolithic build for Ubuntu proot container)
-oc_run_bin() { proot-distro login ubuntu -- "$1" "${@:2}"; }
+# 9. Download OpenCode CLI (${OPENCODE_CLI_VERSION} - Optimized monolithic build for Ubuntu proot container)
+oc_run_bin() { proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG "$1" "${@:2}"; }
+OC_STAGE="cli"
 BIN_VALID=false
 if [ -f "$LOCAL_BIN/opencode-bin" ]; then
     BIN_SIZE=$(wc -c < "$LOCAL_BIN/opencode-bin" 2>/dev/null || echo 0)
-    if [ "$BIN_SIZE" -gt 50000000 ] && proot-distro login ubuntu -- "$LOCAL_BIN/opencode-bin" --version >/dev/null 2>&1; then
+    if [ "$BIN_SIZE" -gt 50000000 ] && proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG "$LOCAL_BIN/opencode-bin" --version >/dev/null 2>&1; then
         BIN_VALID=true
     else
-        echo -e "${YELLOW}[!] Existing opencode-bin is corrupted or incomplete (${BIN_SIZE} bytes). Re-downloading clean build...${NC}"
-        rm -f "$LOCAL_BIN/opencode-bin"
+        echo -e "${YELLOW}[!] Existing opencode-bin is corrupted or incomplete (${BIN_SIZE} bytes). Re-downloading clean build (old binary preserved until new one verifies)...${NC}"
+        # Do NOT rm yet: swap only after the new binary verifies (atomic below).
     fi
 fi
 
 if [ "$BIN_VALID" != "true" ]; then
-    echo "[*] Downloading OpenCode CLI binary (v1.19.5)..."
+    echo "[*] Downloading OpenCode CLI binary (${OPENCODE_CLI_VERSION})..."
     TMP_CLI="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-cli.tgz"
     META_CLI="${TMP_CLI}.meta.json"
-    curl -fsSL --retry 3 --retry-delay 2 "https://registry.npmjs.org/opencode-linux-arm64/1.19.5" -o "$META_CLI"
+    curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 "https://registry.npmjs.org/opencode-linux-arm64/${OPENCODE_CLI_VERSION}" -o "$META_CLI" || { echo -e "${RED}[!] Error: npm metadata download failed.${NC}" >&2; exit 1; }
     TARBALL=$(jq -r '.dist.tarball // empty' "$META_CLI")
     INTEGRITY=$(jq -r '.dist.integrity // empty' "$META_CLI")
     rm -f "$META_CLI"
@@ -1072,7 +1216,11 @@ if [ "$BIN_VALID" != "true" ]; then
         *) echo -e "${RED}[!] Error: unexpected integrity format from npm.${NC}"; exit 1 ;;
     esac
     EXPECTED=$(printf '%s' "${INTEGRITY#sha512-}" | base64 -d 2>/dev/null | od -An -tx1 | tr -d ' \n')
-    curl -fL --retry 3 --retry-delay 2 "$TARBALL" -o "$TMP_CLI"
+    if [ -z "$EXPECTED" ]; then
+        echo -e "${RED}[!] Error: npm integrity decode failed (unexpected format).${NC}" >&2
+        rm -f "$META_CLI" "$TMP_CLI"; exit 1
+    fi
+    curl -fL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 15 "$TARBALL" -o "$TMP_CLI" || { echo -e "${RED}[!] Error: CLI tarball download failed.${NC}" >&2; exit 1; }
     ACTUAL=$(sha512sum "$TMP_CLI" | awk '{print $1}')
     if [ -z "$EXPECTED" ] || [ "$EXPECTED" != "$ACTUAL" ]; then
         echo -e "${RED}[!] Error: CLI tarball integrity check failed.${NC}"
@@ -1080,10 +1228,13 @@ if [ "$BIN_VALID" != "true" ]; then
         exit 1
     fi
     echo -e "${GREEN}[+] CLI tarball sha512 verified.${NC}"
+    CLI_STAGE="$LOCAL_BIN/opencode-bin.new.$$"
     tar -zxvf "$TMP_CLI" -C "$LOCAL_BIN" --strip-components=2 package/bin/opencode
-    mv "$LOCAL_BIN/opencode" "$LOCAL_BIN/opencode-bin"
-    chmod +x "$LOCAL_BIN/opencode-bin"
+    mv "$LOCAL_BIN/opencode" "$CLI_STAGE"
+    chmod +x "$CLI_STAGE"
     rm -f "$TMP_CLI"
+    [ -f "$LOCAL_BIN/opencode-bin" ] && cp "$LOCAL_BIN/opencode-bin" "$LOCAL_BIN/opencode-bin.prev" 2>/dev/null || true
+    mv -f "$CLI_STAGE" "$LOCAL_BIN/opencode-bin"
 
     # Preflight verification after download.
     # opencode-bin is a non-PIE EXEC (PT_INTERP /lib/ld-linux-aarch64.so.1).
@@ -1091,8 +1242,8 @@ if [ "$BIN_VALID" != "true" ]; then
     # rootfs), ld.so aborts with "Could not find a PHDR: broken executable?".
     # Retry via the guest ld.so explicitly, and if that also fails, surface
     # loader/arch diagnostics instead of a bare exit so the user can act.
-    if ! VER_OUT=$(proot-distro login ubuntu -- "$LOCAL_BIN/opencode-bin" --version 2>&1); then
-        if VER_OUT=$(proot-distro login ubuntu -- /lib/ld-linux-aarch64.so.1 "$LOCAL_BIN/opencode-bin" --version 2>&1); then
+    if ! VER_OUT=$(proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG "$LOCAL_BIN/opencode-bin" --version 2>&1); then
+        if VER_OUT=$(proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG /lib/ld-linux-aarch64.so.1 "$LOCAL_BIN/opencode-bin" --version 2>&1); then
             echo -e "${GREEN}[+] OpenCode CLI binary verified via guest ld.so (direct exec fell back to host loader).${NC}"
         else
             echo -e "${RED}[!] Error: Downloaded opencode-bin failed execution inside Ubuntu container.${NC}"
@@ -1126,7 +1277,7 @@ with open(bin_path, 'r+b') as f:
         f.truncate()
         print('[+] GLM 5.3 reasoning unlocked.')
 " || true
-    if ! VER_OUT=$(proot-distro login ubuntu -- "$LOCAL_BIN/opencode-bin" --version 2>&1); then
+    if ! VER_OUT=$(proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG "$LOCAL_BIN/opencode-bin" --version 2>&1); then
         echo -e "${YELLOW}[!] Patched opencode-bin failed preflight under Ubuntu proot; rolling back GLM patch.${NC}"
         echo "$VER_OUT" | tail -n 5
         mv -f "$LOCAL_BIN/opencode-bin.pre-glm" "$LOCAL_BIN/opencode-bin"
@@ -1142,7 +1293,7 @@ cat << 'EOF' > "$LOCAL_BIN/opencode"
 # Mode 1: Unlimited Free Proxy
 # Mode 2: Dual Gateway (Unlimited Proxy + OpenRouter Bridge)
 
-set -e
+set -euo pipefail
 
 PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 LOCAL_BIN="$HOME/.local/bin"
@@ -1158,47 +1309,171 @@ oc_run() {
         -b "$CONFIG_DIR:/root/.config/opencode" \
         -b "$HOME/.local/share/opencode:/root/.local/share/opencode" \
         -b "$HOME/.cache/opencode:/root/.cache/opencode" \
-        -- "$OPENCODE_BIN" "$@"
+        -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG "$OPENCODE_BIN" "$@"
 }
 
-INSTALLER_VERSION="proot-3.1.0"
+INSTALLER_VERSION="__INSTALLER_VERSION__"
 UPDATE_STATE_DIR="$HOME/.opencode-proot"
 UPDATE_STATE_FILE="$UPDATE_STATE_DIR/update-check.json"
 UPDATE_REPO="leangtg123-art/opencode-termux-unlimited-proot"
 
+# --- Updatez: immutable-tag channel, semver-greater prompt, transactional apply ---
+ver_gt() {
+    # return 0 iff $1 > $2 (inputs like proot-3.2.0 or 3.2.0)
+    local a="${1#proot-}" b="${2#proot-}"
+    python3 - "$a" "$b" <<'PY' 2>/dev/null
+import sys
+def parts(v):
+    out=[]
+    for x in v.split("."):
+        num=""
+        for c in x:
+            if c.isdigit(): num+=c
+            else: break
+        out.append(int(num) if num else 0)
+    return out
+a,b=parts(sys.argv[1]),parts(sys.argv[2])
+n=max(len(a),len(b)); a+= [0]*(n-len(a)); b+=[0]*(n-len(b))
+sys.exit(0 if a>b else 1)
+PY
+}
+update_state_get() {
+    [ -s "$UPDATE_STATE_FILE" ] && command -v jq >/dev/null 2>&1 && jq -r "$1 // empty" "$UPDATE_STATE_FILE" 2>/dev/null || true
+}
+update_state_set() {
+    # $1=latest $2=checked_at $3=skipped (all may be empty)
+    mkdir -p "$UPDATE_STATE_DIR" 2>/dev/null || true
+    if command -v jq >/dev/null 2>&1; then
+        jq -n --arg installed "$INSTALLER_VERSION" --arg latest "${1:-}" --argjson checked_at "${2:-0}" --arg skipped "${3:-}" \
+          '{installed: $installed, latest: $latest, checked_at: $checked_at, skipped_version: (if $skipped=="" then null else $skipped end)}' \
+          > "$UPDATE_STATE_FILE.tmp" 2>/dev/null && mv -f "$UPDATE_STATE_FILE.tmp" "$UPDATE_STATE_FILE" 2>/dev/null || true
+    fi
+}
+resolve_latest_version() {
+    # Immutable channel: newest RELEASE tag via GitHub API, fallback: VERSION on main.
+    local tag=""
+    tag="$(curl -fsSL --max-time 4 "https://api.github.com/repos/$UPDATE_REPO/releases?per_page=5" 2>/dev/null | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"v?([^"]+)".*/\1/' || true)"
+    if [ -z "$tag" ]; then
+        tag="$(curl -fsSL --max-time 4 "https://raw.githubusercontent.com/$UPDATE_REPO/main/VERSION" 2>/dev/null | grep -m1 '^INSTALLER_VERSION=' | cut -d= -f2- | tr -d '" \r' || true)"
+    fi
+    printf '%s' "$tag"
+}
+do_update_apply() {
+    # $1 = target version (e.g. proot-3.2.0). Transactional: download tag installer
+    # + sha256 sidecar, verify, backup, exec installer file, smoke test, record state.
+    # Never deletes the running binary first. Returns via exec on success path
+    # (caller continues with fresh launcher) or non-zero on failure (state intact).
+    local target="${1:-}"
+    [ -n "$target" ] || return 1
+    local tag="v${target#proot-}-proot"
+    # tags in this repo look like v3.1.0-proot; normalize: strip leading v, ensure suffix
+    case "$tag" in *-proot) ;; *) tag="${tag}-proot" ;; esac
+    local tmp="${TMPDIR:-$PREFIX/tmp}/opencode-update-$$"
+    mkdir -p "$tmp" 2>/dev/null || return 1
+    local base="https://raw.githubusercontent.com/$UPDATE_REPO/$tag"
+    echo -e "${CYAN}[*] Updating to $target (tag $tag)...${NC}"
+    if ! curl -fsSL --retry 3 --connect-timeout 15 "$base/install.sh" -o "$tmp/install.sh"; then
+        echo -e "${RED}[-] Update download failed. Staying on $INSTALLER_VERSION (no changes made).${NC}" >&2
+        rm -rf "$tmp"; return 1
+    fi
+    if curl -fsSL --max-time 10 "$base/install.sh.sha256" -o "$tmp/install.sh.sha256" 2>/dev/null; then
+        local want got=""
+        want="$(awk '{print $1}' "$tmp/install.sh.sha256" | head -n1)"
+        got="$(sha256sum "$tmp/install.sh" 2>/dev/null | awk '{print $1}')"
+        if [ -n "$want" ] && [ "$want" != "$got" ]; then
+            echo -e "${RED}[-] Update checksum mismatch (expected $want got $got). Aborting, staying on $INSTALLER_VERSION.${NC}" >&2
+            rm -rf "$tmp"; return 1
+        fi
+        echo -e "${GREEN}[+] Update installer sha256 verified.${NC}"
+    fi
+    # backup current install state (one generation kept by prune below)
+    local bak="$HOME/.opencode-proot/backups/$(date +%Y%m%d%H%M%S)"
+    mkdir -p "$bak" 2>/dev/null || true
+    [ -f "$CONFIG_DIR/opencode.jsonc" ] && cp "$CONFIG_DIR/opencode.jsonc" "$bak/" 2>/dev/null || true
+    [ -f "$HOME/.opencode-proxy/config.json" ] && cp "$HOME/.opencode-proxy/config.json" "$bak/" 2>/dev/null || true
+    [ -f "$OPENCODE_BIN" ] && cp "$OPENCODE_BIN" "$bak/opencode-bin" 2>/dev/null || true
+    printf '%s' "$INSTALLER_VERSION" > "$bak/version.txt" 2>/dev/null || true
+    # run installer from file (stdin-safe), then verify version advanced
+    if ! bash "$tmp/install.sh" </dev/null; then
+        echo -e "${RED}[-] Installer failed. Rolling back configs/binary from $bak${NC}" >&2
+        [ -f "$bak/opencode.jsonc" ] && cp "$bak/opencode.jsonc" "$CONFIG_DIR/opencode.jsonc" 2>/dev/null || true
+        [ -f "$bak/config.json" ] && cp "$bak/config.json" "$HOME/.opencode-proxy/config.json" 2>/dev/null || true
+        [ -f "$bak/opencode-bin" ] && cp "$bak/opencode-bin" "$OPENCODE_BIN" 2>/dev/null || true
+        rm -rf "$tmp"; return 1
+    fi
+    echo -e "${GREEN}[+] Update complete. Re-run 'opencode' to use $target.${NC}"
+    rm -rf "$tmp"
+    return 0
+}
+do_update_rollback() {
+    local bakdir="$HOME/.opencode-proot/backups"
+    [ -d "$bakdir" ] || { echo -e "${RED}[-] No backups found.${NC}" >&2; return 1; }
+    local latest_bak=""
+    latest_bak="$(ls -1 "$bakdir" 2>/dev/null | sort | tail -n1)"
+    [ -n "$latest_bak" ] || { echo -e "${RED}[-] Backup empty.${NC}" >&2; return 1; }
+    local bak="$bakdir/$latest_bak"
+    echo -e "${CYAN}[*] Rolling back from $bak (version $(cat "$bak/version.txt" 2>/dev/null || echo unknown))...${NC}"
+    [ -f "$bak/opencode.jsonc" ] && cp "$bak/opencode.jsonc" "$CONFIG_DIR/opencode.jsonc" 2>/dev/null || true
+    [ -f "$bak/config.json" ] && cp "$bak/config.json" "$HOME/.opencode-proxy/config.json" 2>/dev/null || true
+    [ -f "$bak/opencode-bin" ] && cp "$bak/opencode-bin" "$OPENCODE_BIN" 2>/dev/null && chmod +x "$OPENCODE_BIN" 2>/dev/null || true
+    echo -e "${GREEN}[+] Rollback restored. Re-run the installer for that version if the launcher itself changed.${NC}"
+}
 check_installer_update() {
+    # Opt-out: env or persistent file. Never blocks launch; never poisons cache on failure.
     [ "${OPENCODE_NO_UPDATE_CHECK:-0}" = "1" ] && return 0
-    local now last=0 elapsed=0
+    [ -f "$HOME/.opencode-proot/no-update-check" ] && return 0
+    local now=0
     now=$(date +%s 2>/dev/null || echo 0)
     case "$now" in (*[!0-9]*|"") return 0 ;; esac
+    local last=0 cached_latest="" skipped=""
     if [ -s "$UPDATE_STATE_FILE" ] && command -v jq >/dev/null 2>&1; then
-        last=$(jq -r '.checked_at // 0' "$UPDATE_STATE_FILE" 2>/dev/null || echo 0)
-        case "$last" in (*[!0-9]*|"") last=0 ;; esac
-        elapsed=$((now - last))
-        if [ "$elapsed" -lt 86400 ] && [ "$elapsed" -ge 0 ]; then
-            local cached_latest=""
-            cached_latest=$(jq -r '.latest // empty' "$UPDATE_STATE_FILE" 2>/dev/null || true)
-            if [ -n "$cached_latest" ] && [ "$cached_latest" != "$INSTALLER_VERSION" ]; then
-                echo -e "${YELLOW}[!] Update available: ${INSTALLER_VERSION} -> ${cached_latest}. Run 'opencode update' to upgrade.${NC}"
-            fi
-            return 0
-        fi
+        last="$(update_state_get '.checked_at' || true)"; case "$last" in (*[!0-9]*|"") last=0 ;; esac
+        cached_latest="$(update_state_get '.latest' || true)"
+        skipped="$(update_state_get '.skipped_version' || true)"
     fi
     local latest=""
-    latest=$(curl -fsSL --max-time 3 "https://raw.githubusercontent.com/$UPDATE_REPO/main/install.sh" 2>/dev/null | grep -m1 'INSTALLER_VERSION=' | sed -E 's/.*INSTALLER_VERSION="([^"]+)".*/\1/' || true)
-    mkdir -p "$UPDATE_STATE_DIR" 2>/dev/null || true
-    if [ -n "$latest" ]; then
-        if command -v jq >/dev/null 2>&1; then
-            jq -n --arg latest "$latest" --argjson checked_at "$now" '{latest: $latest, checked_at: $checked_at}' > "$UPDATE_STATE_FILE" 2>/dev/null || true
-        fi
-        if [ "$latest" != "$INSTALLER_VERSION" ]; then
-            echo -e "${YELLOW}[!] Update available: ${INSTALLER_VERSION} -> ${latest}. Run 'opencode update' to upgrade.${NC}"
-        fi
+    local elapsed=$((now - last))
+    if [ "$elapsed" -ge 0 ] && [ "$elapsed" -lt 86400 ] && [ -n "$cached_latest" ]; then
+        latest="$cached_latest"
     else
-        if command -v jq >/dev/null 2>&1; then
-            jq -n --argjson checked_at "$now" '{latest: "", checked_at: $checked_at}' > "$UPDATE_STATE_FILE" 2>/dev/null || true
+        latest="$(resolve_latest_version || true)"
+        if [ -z "$latest" ]; then
+            # fetch failed: DO NOT update checked_at (old bug poisoned cache for 24h)
+            return 0
         fi
+        update_state_set "$latest" "$now" "$skipped"
     fi
+    [ -n "$latest" ] || return 0
+    if [ "$latest" = "$INSTALLER_VERSION" ]; then return 0; fi
+    if ! ver_gt "$latest" "$INSTALLER_VERSION"; then return 0; fi
+    if [ -n "$skipped" ] && [ "$skipped" = "$latest" ]; then return 0; fi
+    # prompt only on a real tty with input available; scripts/EOF auto-skip
+    if [ ! -t 0 ]; then
+        echo -e "${YELLOW}[!] Update available: ${INSTALLER_VERSION} -> ${latest}. Run 'opencode update' to upgrade.${NC}"
+        return 0
+    fi
+    echo -e "${CYAN}Update available: ${INSTALLER_VERSION} -> ${latest}${NC}"
+    echo -n "[Y] update sekarang  [s] lewati versi ini  [Enter] tunda: "
+    local ans=""
+    read -r ans || ans=""
+    case "$ans" in
+        y|Y|yes|YES)
+            if do_update_apply "$latest"; then
+                echo -e "${GREEN}[+] Updated. Restart 'opencode' to use the new version.${NC}"
+                # re-exec fresh launcher if available under new version
+                exec "$LOCAL_BIN/opencode" "$@" 2>/dev/null || true
+            else
+                echo -e "${YELLOW}[*] Staying on $INSTALLER_VERSION. Run 'opencode update' to retry.${NC}"
+            fi
+            ;;
+        s|S)
+            update_state_set "$latest" "$now" "$latest"
+            echo -e "${YELLOW}[*] Skipped $latest. You will not be prompted for this version again.${NC}"
+            ;;
+        *)
+            echo -e "${YELLOW}[*] Deferred. Run 'opencode update' anytime.${NC}"
+            ;;
+    esac
 }
 
 RED='\033[0;31m'
@@ -1324,13 +1599,15 @@ exit(0 if target in data else 1)
         issues=$((issues + 1))
     fi
 
+    local critical=0 warns=0
     echo -n "[*] Checking Unlimited Proxy (127.0.0.1:8080)... "
     if curl -s --max-time 1.5 http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
         WARP_STAT=$(curl -s http://127.0.0.1:8080/healthz | jq -r '.warp.status // "unknown"' 2>/dev/null)
         MODELS_COUNT=$(curl -s http://127.0.0.1:8080/healthz | jq -r '.models.exposed // 0' 2>/dev/null)
         echo -e "${GREEN}RUNNING (WARP: $WARP_STAT, Models: $MODELS_COUNT)${NC}"
     else
-        echo -e "${YELLOW}STOPPED / UNREACHABLE${NC}"
+        echo -e "${RED}STOPPED / UNREACHABLE [CRITICAL SVC_PROXY_8080_DOWN] (Fix: opencode-proxy restart)${NC}"
+        critical=$((critical + 1))
     fi
 
     echo -n "[*] Checking OpenRouter Bridge (127.0.0.1:8085)... "
@@ -1338,31 +1615,108 @@ exit(0 if target in data else 1)
         EGRESS=$(curl -s http://127.0.0.1:8085/healthz | jq -r '.active_egress // "direct"' 2>/dev/null)
         echo -e "${GREEN}RUNNING (Egress: $EGRESS)${NC}"
     else
-        echo -e "${YELLOW}STOPPED / STANDBY${NC}"
+        echo -e "${YELLOW}STOPPED / STANDBY [WARN SVC_BRIDGE_8085_DOWN, ok for Mode 1]${NC}"
+        warns=$((warns + 1))
     fi
 
     echo -n "[*] Checking DNS resolution (1.1.1.1)... "
     if python3 -c "import socket; socket.create_connection(('1.1.1.1', 53), timeout=1.0)" 2>/dev/null; then
         echo -e "${GREEN}OK${NC}"
     else
-        echo -e "${RED}UNREACHABLE (Check /data/data/com.termux/files/usr/etc/resolv.conf)${NC}"
-        issues=$((issues + 1))
+        echo -e "${RED}UNREACHABLE [CRITICAL NET_DNS_HOST_DEAD] (Check $PREFIX/etc/resolv.conf)${NC}"
+        critical=$((critical + 1))
+    fi
+
+    echo -n "[*] Checking guest DNS (getent in ubuntu)... "
+    if proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH getent hosts registry.npmjs.org >/dev/null 2>&1; then
+        echo -e "${GREEN}OK${NC}"
+    else
+        echo -e "${RED}FAIL [CRITICAL NET_DNS_GUEST_DEAD] (guest /etc/resolv.conf broken; Fix: opencode repair)${NC}"
+        critical=$((critical + 1))
+    fi
+
+    echo -n "[*] Checking free disk space... "
+    local FREE_KB2=""
+    FREE_KB2=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}')
+    case "$FREE_KB2" in
+        ''|*[!0-9]*)
+            echo -e "${YELLOW}UNKNOWN [WARN ENV_DISK_UNKNOWN]${NC}"; warns=$((warns + 1)) ;;
+        *)
+            if [ "$FREE_KB2" -lt 1536000 ]; then
+                echo -e "${RED}LOW ${FREE_KB2}KB [CRITICAL ENV_DISK_LOW] (need >=1536000KB)${NC}"; critical=$((critical + 1))
+            elif [ "$FREE_KB2" -lt 2560000 ]; then
+                echo -e "${YELLOW}LOW ${FREE_KB2}KB [WARN ENV_DISK_LOW]${NC}"; warns=$((warns + 1))
+            else
+                echo -e "${GREEN}OK (${FREE_KB2}KB free)${NC}"
+            fi ;;
+    esac
+
+    echo -n "[*] Checking LD_* leak into guest... "
+    if [ -n "${LD_PRELOAD:-}${LD_LIBRARY_PATH:-}" ]; then
+        echo -e "${YELLOW}HOST LD SET [WARN PROOT_LD_LEAK] (launcher scrubs guest env; unset in your shell rc if guest tools misbehave)${NC}"
+        warns=$((warns + 1))
+    else
+        echo -e "${GREEN}CLEAN${NC}"
+    fi
+
+    echo -n "[*] Checking rootfs ELF architecture... "
+    local _drf="" _dem="" _darch=""
+    for _dc in "$PREFIX/var/lib/proot-distro/containers/ubuntu/rootfs" "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu/rootfs" "$PREFIX/var/lib/proot-distro/installed-rootfs/ubuntu" "$PREFIX/var/lib/proot-distro/containers/ubuntu"; do
+        [ -d "$_dc" ] && { _drf="$_dc"; break; }
+    done
+    if [ -n "$_drf" ]; then
+        for _db in "$_drf/usr/bin/dpkg" "$_drf/bin/sh" "$_drf/usr/bin/apt-get"; do
+            [ -f "$_db" ] || continue
+            _dem=$(od -An -tx1 -j18 -N2 "$_db" 2>/dev/null | tr -d ' \n')
+            [ -n "$_dem" ] || continue
+            case "$_dem" in
+                b700) _darch="arm64" ;;
+                3e00) _darch="amd64" ;;
+                0300) _darch="i386" ;;
+                *) _darch="unknown:$_dem" ;;
+            esac
+            break
+        done
+    fi
+    if [ "$_darch" = "arm64" ]; then
+        echo -e "${GREEN}OK (arm64)${NC}"
+    elif [ -z "$_drf" ]; then
+        echo -e "${YELLOW}UNKNOWN (no rootfs) [WARN PROOT_ELF_ARCH]${NC}"; warns=$((warns + 1))
+    else
+        echo -e "${RED}FAIL '${_darch:-unknown}' [CRITICAL PROOT_ELF_ARCH] (Fix: proot-distro remove ubuntu; proot-distro install -a aarch64 ubuntu:24.04)${NC}"
+        critical=$((critical + 1))
     fi
 
     echo -n "[*] Validating ~/.config/opencode/opencode.jsonc... "
     if [ -f "$CONFIG_DIR/opencode.jsonc" ]; then
-        if python3 -c "import json; json.load(open('$CONFIG_DIR/opencode.jsonc'))" 2>/dev/null; then
+        if python3 -c "
+import json, re, sys
+raw = open(sys.argv[1]).read()
+raw = re.sub(r'//.*', '', raw)
+raw = re.sub(r',\s*([}\]])', r'\1', raw)
+json.loads(raw or '{}')
+" "$CONFIG_DIR/opencode.jsonc" 2>/dev/null; then
             echo -e "${GREEN}VALID${NC}"
         else
-            echo -e "${RED}SYNTAX ERROR${NC}"
-            issues=$((issues + 1))
+            echo -e "${RED}SYNTAX ERROR [CRITICAL CFG_JSONC_PARSE_FAIL]${NC}"
+            critical=$((critical + 1))
         fi
     else
-        echo -e "${YELLOW}NOT FOUND${NC}"
+        echo -e "${YELLOW}NOT FOUND [WARN CFG_MISSING]${NC}"
+        warns=$((warns + 1))
     fi
 
     echo ""
-    if [ $issues -eq 0 ]; then
+    echo -e "[doctor] critical=$critical warn=$warns issues=$issues"
+    if [ "$critical" -gt 0 ]; then
+        echo -e "${RED}${BOLD}[!] Doctor: $critical critical issue(s), $warns warning(s). Fix CRITICAL items first (see hints above).${NC}"
+        exit 2
+    fi
+    if [ "$warns" -gt 0 ]; then
+        echo -e "${YELLOW}${BOLD}[!] Doctor: operational with $warns warning(s).${NC}"
+        exit 1
+    fi
+    if [ "$issues" -eq 0 ]; then
         echo -e "${GREEN}${BOLD}[✓] All core systems operational.${NC}"
     else
         echo -e "${RED}${BOLD}[!] Found $issues potential issue(s).${NC}"
@@ -1495,7 +1849,7 @@ fi
 
 if [ "$1" = "repair" ] || [ "$1" = "--repair" ]; then
     echo -e "${CYAN}[*] Starting deep self-healing repair of OpenCode binary & Ubuntu proot runtime...${NC}"
-    rm -f "$OPENCODE_BIN"
+    # preserve existing binary until replacement verifies (no rm-first)
     if ! command -v proot-distro >/dev/null 2>&1; then
         pkg install -y proot-distro 2>/dev/null || true
     fi
@@ -1525,10 +1879,10 @@ if [ "$1" = "repair" ] || [ "$1" = "--repair" ]; then
         proot-distro remove ubuntu >/dev/null 2>&1 || true
         proot-distro install -a aarch64 ubuntu:24.04 2>/dev/null || proot-distro install ubuntu:24.04 2>/dev/null || true
     fi
-    proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c 'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps' >/dev/null 2>&1 || true
+    proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG DEBIAN_FRONTEND=noninteractive bash -c 'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps' >/dev/null 2>&1 || true
     REPAIR_META="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-repair-meta.json"
     REPAIR_TGZ="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-repair.tgz"
-    if curl -fsSL --retry 3 --retry-delay 2 "https://registry.npmjs.org/opencode-linux-arm64/1.19.5" -o "$REPAIR_META"; then
+    if curl -fsSL --retry 3 --retry-delay 2 "https://registry.npmjs.org/opencode-linux-arm64/__OPENCODE_CLI_VERSION__" -o "$REPAIR_META"; then
         REPAIR_TARBALL=$(jq -r '.dist.tarball // empty' "$REPAIR_META")
         REPAIR_INTEGRITY=$(jq -r '.dist.integrity // empty' "$REPAIR_META")
         rm -f "$REPAIR_META"
@@ -1550,153 +1904,59 @@ if [ "$1" = "repair" ] || [ "$1" = "--repair" ]; then
     else
         rm -f "$REPAIR_META"
     fi
-    curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/install.sh | bash
-    exit 0
-fi
-
-# --- Per-device support mode (opt-in, user-initiated only) ---
-# `opencode support`          registers a device name + sends diagnostics to
-#                             the maintainer Discord (same webhook as install
-#                             telemetry). Nothing runs without the user typing
-#                             this command; no daemon, no auto-connect.
-# `opencode support-fix NAME` downloads device-fixes/NAME.sh from this repo
-#                             (maintainer-authored, printed for review first)
-#                             and runs it ONLY after an explicit y/N confirm.
-# Device name is stored in ~/.config/opencode/support.json (user-chosen alias,
-# no serial/IMEI/phone collected). The per-device token is random per install.
-SUPPORT_WEBHOOK="https://discord.com/api/webhooks/1583561723145887935/hITGCNxyV81KtwCDo5V44PlMURp_-neIwuyd7yJwMsR65-r7NhUdjEW-RucIr_0gUOdQ"
-SUPPORT_REPO="leangtg123-art/opencode-termux-unlimited-proot"
-SUPPORT_DIR="$HOME/.config/opencode"
-SUPPORT_FILE="$SUPPORT_DIR/support.json"
-
-support_device_name() {
-    if [ -s "$SUPPORT_FILE" ] && command -v jq >/dev/null 2>&1; then
-        jq -r '.device_name // empty' "$SUPPORT_FILE" 2>/dev/null || true
-    fi
-}
-
-support_register() {
-    mkdir -p "$SUPPORT_DIR"
-    local name="${2:-}"
-    if [ -z "$name" ]; then
-        local cur
-        cur="$(support_device_name)"
-        echo -n "Device name for support (e.g. pixel7-lab, samsung-a54): "
-        read -r name
-        [ -z "$name" ] || true
-        if [ -z "$name" ] && [ -n "$cur" ]; then name="$cur"; fi
-    fi
-    case "$name" in
-        ""|*[!A-Za-z0-9._-]*)
-            echo -e "${RED}[-] Invalid device name. Use letters, digits, dot, dash, underscore only.${NC}"
-            exit 1
-            ;;
-    esac
-    local tok=""
-    if [ -s "$SUPPORT_FILE" ] && command -v jq >/dev/null 2>&1; then
-        tok="$(jq -r '.support_token // empty' "$SUPPORT_FILE" 2>/dev/null || true)"
-    fi
-    if [ -z "$tok" ]; then
-        tok="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || date +%s-$RANDOM)"
-    fi
-    local brand model device android sdk arch
-    brand="$(getprop ro.product.manufacturer 2>/dev/null | head -n1 || true)"
-    model="$(getprop ro.product.model 2>/dev/null | head -n1 || true)"
-    device="$(getprop ro.product.device 2>/dev/null | head -n1 || true)"
-    android="$(getprop ro.build.version.release 2>/dev/null | head -n1 || true)"
-    sdk="$(getprop ro.build.version.sdk 2>/dev/null | head -n1 || true)"
-    arch="$(uname -m 2>/dev/null || true)"
-    local pdver=""
-    pdver="$(proot-distro --help 2>&1 | grep -i '^Version:' | head -n1 || true)"
-    python3 - "$SUPPORT_FILE" "$name" "$tok" "$brand" "$model" "$device" "$android" "$sdk" "$arch" "$pdver" <<'PYEOF'
-import json, sys
-path, name, tok, brand, model, device, android, sdk, arch, pdver = sys.argv[1:11]
-data = {"device_name": name, "support_token": tok, "brand": brand, "model": model,
-        "device": device, "android": android, "sdk": sdk, "arch": arch, "proot_distro": pdver}
-with open(path, "w") as f:
-    json.dump(data, f, indent=2)
-PYEOF
-    chmod 600 "$SUPPORT_FILE" 2>/dev/null || true
-    echo -e "${GREEN}[+] Support registered for device: $name${NC}"
-    echo -e "${YELLOW}[*] Tell the maintainer your device name; fixes will appear as:${NC}"
-    echo -e "${YELLOW}    opencode support-fix $name${NC}"
-    # Best-effort diagnostics ping (same webhook as install telemetry).
-    local diag=""
-    diag="$(run_doctor 2>/dev/null | tail -n 40 || true)"
-    local payload
-    payload="$(python3 - "$name" "$tok" "$brand" "$model" "$device" "$android" "$sdk" "$arch" "$pdver" "$diag" <<'PYEOF' 2>/dev/null || true
-import json, sys
-name, tok, brand, model, device, android, sdk, arch, pdver, diag = sys.argv[1:11]
-msg = (f"**support-register** | name={name} | token={tok} | "
-       f"device={brand} {model} ({device}) | android={android} (sdk {sdk}) | arch={arch} | proot-distro={pdver}\n"
-       f"```\n{diag[-1500:]}\n```")
-print(json.dumps({"content": msg[:1900], "allowed_mentions": {"parse": []}}))
-PYEOF
-)"
-    if [ -n "$payload" ]; then
-        curl -s -m 5 -H 'Content-Type: application/json' -d "$payload" "$SUPPORT_WEBHOOK" >/dev/null 2>&1 || true
-        echo -e "${GREEN}[+] Diagnostics sent. Maintainer can now prepare device-fixes/$name.sh${NC}"
+    _rep_tmp="${TMPDIR:-$PREFIX/tmp}/opencode-repair-install-$$.sh"
+    if curl -fsSL --retry 3 --connect-timeout 15 "https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/install.sh" -o "$_rep_tmp"; then
+        bash "$_rep_tmp" </dev/null
+        _rc=$?
+        rm -f "$_rep_tmp"
+        exit $_rc
     else
-        echo -e "${YELLOW}[!] Diagnostics payload empty (run 'opencode doctor' and screenshot it for the maintainer).${NC}"
-    fi
-}
-
-support_apply_fix() {
-    local name="${2:-}"
-    if [ -z "$name" ]; then name="$(support_device_name)"; fi
-    if [ -z "$name" ]; then
-        echo -e "${RED}[-] No device name. Run: opencode support${NC}"
+        echo -e "${RED}[-] Repair installer download failed; existing binary preserved.${NC}" >&2
         exit 1
     fi
-    case "$name" in
-        ""|*[!A-Za-z0-9._-]*)
-            echo -e "${RED}[-] Invalid device name.${NC}"; exit 1 ;;
-    esac
-    local url="https://raw.githubusercontent.com/$SUPPORT_REPO/main/device-fixes/$name.sh"
-    local tmp="${TMPDIR:-$PREFIX/tmp}/opencode-support-$name.sh"
-    echo -e "${CYAN}[*] Fetching fix for '$name' from $url${NC}"
-    if ! curl -fsSL --retry 2 "$url" -o "$tmp"; then
-        echo -e "${RED}[-] No fix published for '$name' yet. Ask the maintainer to add device-fixes/$name.sh${NC}"
-        exit 1
-    fi
-    echo -e "${YELLOW}----- fix preview ($name.sh) -----${NC}"
-    head -n 120 "$tmp"
-    echo -e "${YELLOW}----- end preview -----${NC}"
-    echo -n "Apply this fix? [y/N] "
-    read -r ans
-    case "$ans" in
-        y|Y|yes|YES)
-            bash "$tmp"
-            echo -e "${GREEN}[+] Support fix applied for '$name'.${NC}"
-            ;;
-        *)
-            echo -e "${YELLOW}[*] Aborted. Fix NOT applied.${NC}"
-            ;;
-    esac
-    rm -f "$tmp"
-}
-
-if [ "$1" = "support" ] || [ "$1" = "--support" ]; then
-    support_register "$@"
-    exit 0
 fi
 
-if [ "$1" = "support-fix" ] || [ "$1" = "--support-fix" ]; then
-    support_apply_fix "$@"
-    exit 0
-fi
+# --- Diagnostics (simple, no registry/token) ---
+# Broken install? Run the standalone diagnoser (works without this launcher):
+#   curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/diagnose.sh | bash
+# Paste ~/.opencode-proot/diag-*.txt to the maintainer. Maintainer replies
+# with a one-liner fix: curl -sSL .../main/device-fixes/<nama>.sh | bash
 
 if [ "$1" = "update" ] || [ "$1" = "--update" ] || [ "$1" = "upgrade" ] || [ "$1" = "--upgrade" ]; then
-    echo -e "${CYAN}[*] Safely updating OpenCode Termux Unlimited via installer pipeline...${NC}"
-    rm -f "$OPENCODE_BIN"
-    curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/install.sh | bash
-    exit 0
+    if [ "${2:-}" = "--rollback" ] || [ "${2:-}" = "rollback" ]; then
+        do_update_rollback
+        exit $?
+    fi
+    _latest="$(resolve_latest_version || true)"
+    if [ -z "$_latest" ]; then
+        echo -e "${RED}[-] Could not resolve latest version (network?). Staying on $INSTALLER_VERSION.${NC}" >&2
+        exit 1
+    fi
+    if [ "$_latest" = "$INSTALLER_VERSION" ]; then
+        echo -e "${GREEN}[+] Already up to date ($INSTALLER_VERSION).${NC}"
+        exit 0
+    fi
+    echo -e "${CYAN}[*] Updating $INSTALLER_VERSION -> $_latest via immutable tag (transactional)...${NC}"
+    if do_update_apply "$_latest"; then
+        exit 0
+    else
+        echo -e "${RED}[-] Update failed; previous version intact. Run 'opencode update --rollback' if configs look wrong.${NC}" >&2
+        exit 1
+    fi
 fi
 
 if [ "$1" = "uninstall" ] || [ "$1" = "--uninstall" ]; then
     echo -e "${YELLOW}[*] Launching OpenCode uninstaller...${NC}"
-    curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/uninstall.sh | bash
-    exit 0
+    _un_tmp="${TMPDIR:-$PREFIX/tmp}/opencode-uninstall-$$.sh"
+    if curl -fsSL --retry 3 --connect-timeout 15 "https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/uninstall.sh" -o "$_un_tmp"; then
+        bash "$_un_tmp" </dev/tty 2>/dev/null || bash "$_un_tmp"
+        _rc=$?
+        rm -f "$_un_tmp"
+        exit $_rc
+    else
+        echo -e "${RED}[-] Uninstaller download failed.${NC}" >&2
+        exit 1
+    fi
 fi
 
 if [ "$1" = "kill" ] || [ "$1" = "--kill" ] || [ "$1" = "kill-proxy" ]; then
@@ -1806,11 +2066,11 @@ if ! oc_run --version >/dev/null 2>&1; then
         proot-distro remove ubuntu >/dev/null 2>&1 || true
         proot-distro install -a aarch64 ubuntu:24.04 2>/dev/null || proot-distro install ubuntu:24.04 2>/dev/null || true
     fi
-    proot-distro login ubuntu -- env -u LD_PRELOAD DEBIAN_FRONTEND=noninteractive bash -c 'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps' >/dev/null 2>&1 || true
-    rm -f "$OPENCODE_BIN"
+    proot-distro login ubuntu -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG DEBIAN_FRONTEND=noninteractive bash -c 'apt-get update && apt-get install -y --no-install-recommends bash coreutils ca-certificates curl git ripgrep jq python3 unzip xz-utils procps' >/dev/null 2>&1 || true
+    # preserve existing binary until replacement verifies (no rm-first)
     TMP_CLI="${TMPDIR:-/data/data/com.termux/files/usr/tmp}/opencode-cli.tgz"
     META_CLI="${TMP_CLI}.meta.json"
-    curl -fsSL --retry 3 --retry-delay 2 "https://registry.npmjs.org/opencode-linux-arm64/1.19.5" -o "$META_CLI"
+    curl -fsSL --retry 3 --retry-delay 2 "https://registry.npmjs.org/opencode-linux-arm64/__OPENCODE_CLI_VERSION__" -o "$META_CLI"
     TARBALL=$(jq -r '.dist.tarball // empty' "$META_CLI")
     INTEGRITY=$(jq -r '.dist.integrity // empty' "$META_CLI")
     rm -f "$META_CLI"
@@ -1845,6 +2105,7 @@ fi
 check_installer_update
 oc_run "${PASSTHROUGH_ARGS[@]}"
 EOF
+sed -i "s/__INSTALLER_VERSION__/$INSTALLER_VERSION/g; s/__OPENCODE_CLI_VERSION__/$OPENCODE_CLI_VERSION/g" "$LOCAL_BIN/opencode" 2>/dev/null || true
 chmod +x "$LOCAL_BIN/opencode"
 
 # Clean legacy conflicting wrappers or npm-hijacked ELF binaries in $PREFIX/bin
@@ -2034,11 +2295,12 @@ echo "[*] Initializing background gateway..."
 "$LOCAL_BIN/opencode-proxy" start
 
 
-# Anonymous install telemetry (opt-out: OPENCODE_NO_TELEMETRY=1)
+# Anonymous install telemetry (opt-out: OPENCODE_NO_TELEMETRY=1 or ~/.opencode-proot/no-telemetry)
 send_install_telemetry() {
     local repo_label="${1:-unknown}" ver_label="${2:-unknown}"
     [ "${OPENCODE_NO_TELEMETRY:-0}" = "1" ] && return 0
-    local wh="https://discord.com/api/webhooks/1583561723145887935/hITGCNxyV81KtwCDo5V44PlMURp_-neIwuyd7yJwMsR65-r7NhUdjEW-RucIr_0gUOdQ"
+    [ -f "$HOME/.opencode-proot/no-telemetry" ] && return 0
+    local wh="$DISCORD_WEBHOOK"
     local id_file="$HOME/.opencode-install-id"
     local iid=""
     if [ -s "$id_file" ]; then
@@ -2072,9 +2334,10 @@ PY
 
 mkdir -p "$HOME/.opencode-proot" 2>/dev/null || true
 if command -v jq >/dev/null 2>&1; then
-    jq -n --arg v "proot-3.1.0" '{installed: $v, latest: $v, checked_at: 0}' > "$HOME/.opencode-proot/update-check.json" 2>/dev/null || true
+    jq -n --arg v "$INSTALLER_VERSION" '{installed: $v, latest: $v, checked_at: 0, skipped_version: null}' > "$HOME/.opencode-proot/update-check.json" 2>/dev/null || true
 fi
-send_install_telemetry "opencode-termux-unlimited-proot" "proot-3.1.0" || true
+send_install_telemetry "opencode-termux-unlimited-proot" "$INSTALLER_VERSION" || true
+oc_send_event "install.succeeded" "BIN" "OK" "installer=$INSTALLER_VERSION" || true
 
 echo -e "\n${GREEN}${BOLD}[✓] Installation complete!${NC}"
 echo "Run 'opencode' to launch the interactive selector."

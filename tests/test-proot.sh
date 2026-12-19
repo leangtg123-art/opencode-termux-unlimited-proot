@@ -37,7 +37,13 @@ ROOTFS_DIR_OLD="${PREFIX:-}/var/lib/proot-distro/installed-rootfs/${CONTAINER}"
 ROOTFS_DIR="$ROOTFS_DIR_NEW"
 [ -d "$ROOTFS_DIR_NEW" ] || ROOTFS_DIR="$ROOTFS_DIR_OLD"
 OPENCODE_BIN="$HOME/.local/bin/opencode-bin"
-EXPECTED_VERSION="1.19.5"
+# Version from VERSION file (single source); fallback: any X.Y.Z from binary --version
+EXPECTED_VERSION=""
+if [ -f "$(dirname "$0")/../VERSION" ]; then
+    EXPECTED_VERSION="$(grep -E '^OPENCODE_CLI_VERSION=' "$(dirname "$0")/../VERSION" 2>/dev/null | head -n1 | cut -d= -f2- | tr -d '" \r')"
+fi
+[ -n "$EXPECTED_VERSION" ] || EXPECTED_VERSION="$(grep -m1 -E '^[0-9]+\.[0-9]+\.[0-9]+$' "$(dirname "$0")/../VERSION" 2>/dev/null | head -n1 || true)"
+[ -n "$EXPECTED_VERSION" ] || EXPECTED_VERSION="unknown"
 
 check_proot_distro() {
     if command -v proot-distro >/dev/null 2>&1; then
@@ -56,12 +62,34 @@ check_rootfs() {
 }
 
 check_glibc() {
-    local out
-    out="$( { proot-distro login "$CONTAINER" -- /usr/bin/ldd --version 2>&1 || true; } | head -n1 )"
+    local out line
+    # FULL scan (not head -n1): 5.3.0 /proc/self/fd/0 warning must not false-fail.
+    out="$(proot-distro login "$CONTAINER" -- env -u LD_PRELOAD -u LD_LIBRARY_PATH -u LD_AUDIT -u LD_DEBUG /usr/bin/ldd --version 2>&1 || true)"
+    line="$(printf '%s\n' "$out" | grep -iE 'GNU libc|GLIBC' | head -n1 || true)"
     if printf '%s\n' "$out" | grep -qiE 'GNU libc|GLIBC' && ! printf '%s\n' "$out" | grep -qiE 'Android|bionic'; then
-        pass "guest glibc loader: $out"
+        pass "guest glibc loader: $line"
     else
-        fail "guest loader is not GNU libc: ${out:-<empty>}"
+        fail "guest loader is not GNU libc: ${line:-<empty>}"
+    fi
+}
+
+check_elf_arch() {
+    local rf="" em="" b
+    for rf in "${PREFIX:-}/var/lib/proot-distro/containers/${CONTAINER}/rootfs" "${PREFIX:-}/var/lib/proot-distro/installed-rootfs/${CONTAINER}/rootfs" "${PREFIX:-}/var/lib/proot-distro/installed-rootfs/${CONTAINER}" "${PREFIX:-}/var/lib/proot-distro/containers/${CONTAINER}"; do
+        [ -d "$rf" ] && break
+        rf=""
+    done
+    [ -n "$rf" ] || { fail "rootfs ELF arch: no rootfs dir found"; return; }
+    for b in "$rf/usr/bin/dpkg" "$rf/bin/sh" "$rf/usr/bin/apt-get"; do
+        [ -f "$b" ] || continue
+        em="$(od -An -tx1 -j18 -N2 "$b" 2>/dev/null | tr -d ' \n')"
+        [ -n "$em" ] || continue
+        break
+    done
+    if [ "$em" = "b700" ]; then
+        pass "rootfs ELF arch: arm64"
+    else
+        fail "rootfs ELF arch: '${em:-unknown}' != b700/arm64 (Fix: proot-distro remove ${CONTAINER}; proot-distro install -a aarch64 ubuntu:24.04)"
     fi
 }
 
@@ -111,6 +139,7 @@ check_git() {
 check_proot_distro
 if command -v proot-distro >/dev/null 2>&1; then
     check_rootfs
+    check_elf_arch
     check_glibc
     check_home_visible
     check_opencode_bin

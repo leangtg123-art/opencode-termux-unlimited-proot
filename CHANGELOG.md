@@ -5,6 +5,23 @@ All notable changes to `opencode-termux-unlimited-proot` will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0-proot] - 2026-12-19
+
+### Added
+
+- **Automatic update prompts (Updatez)**: on launch the launcher resolves the newest tagged release (GitHub API, immutable channel — not mutable `main`), compares semver, and prompts `[Y] update / [s] skip this version / [Enter] defer`. Updates download the tagged installer + sha256 sidecar, back up state, install transactionally, and roll back on failure. `opencode update --rollback` restores the last backup. Fetch failures never poison the 24h cache and never block launch. Opt out with `OPENCODE_NO_UPDATE_CHECK=1` or `~/.opencode-proot/no-update-check`. (One-time migration: users on 3.1.0 pull this tag once via the install link; prompts take over after that.)
+- **Standalone `diagnose.sh`** (main): read-only bundle that works before the launcher exists; prints a quotable Diag ID. Replaces the former per-device support registry.
+- **Failure telemetry**: installer `trap` reports categorized failures (`ENV_*`, `NET_*`, `PROOT_*`, `BIN_*`, `SVC_*`, `CFG_*`, `UPD_*`) with run/install IDs, plus a spool file flushed later. Opt-out is persistent (`~/.opencode-proot/no-telemetry`).
+- **`VERSION` single source of truth** + `scripts/check-versions.sh` gate + CI (`.github/workflows/ci.yml`). Version closes `ef1ab87` (PHDR arm64), `5670812` (loader full-scan), `fe94788` (support mode, now removed in favor of diagnose.sh).
+- **Muse reasoning effort**: proxy config forces `reasoning.effort=high` (per-model for `muse-ember-1.1-free`) to counter the free-tier default under-reasoning; alias `deepseek-1214` -> `deepseek-v4.1-flash-free`. Note: "redacted thinking" in the UI remains expected — Responses reasoning is hidden by the Chat translation, tokens still run.
+- **WARP stack `dual`** instead of forced `ipv6` (IPv4-only carriers; engine enum is ipv4/ipv6/dual — `auto` rejected at load, verified live).
+
+### Changed
+
+- Installer hardening: `set -euo pipefail`, wake-lock, full `LD_*` scrub on every guest login, real DNS resolve preflight, programmatic marker hash (skip apt only when inputs match), atomic binary swaps (never delete the working binary first), bridge config preserves `default_api_key`, stdin-safe self-updates (download file, then `bash file </dev/null`).
+- `opencode doctor` is honest: proxy/DNS-guest/disk/ELF-arch/JSONC failures are CRITICAL (exit 2), warnings exit 1 (no more "All operational" while the proxy is down); JSONC validated with comment stripping.
+- Removed `opencode support` / `support-fix` registry flow; fixes ship as `device-fixes/<nama>.sh` one-liners after a `diagnose.sh` paste.
+
 ## [3.1.0-proot] - 2026-12-19
 
 ### Added

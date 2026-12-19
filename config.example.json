@@ -10,7 +10,7 @@
     "enabled": true,
     "proxy_fallback": true,
     "pool_size": 8,
-    "stack": "ipv6",
+    "stack": "dual",
     "source_ipv6": ""
   },
   "proxies": [
@@ -29,7 +29,10 @@
   "models": {
     "refresh_seconds": 300,
     "protocols": {},
-    "free_only": true
+    "free_only": true,
+    "aliases": {
+      "deepseek-1214": "deepseek-v4.1-flash-free"
+    }
   },
   "performance": {
     "max_idle_conns": 256,
@@ -53,5 +56,11 @@
     "username": "admin",
     "password": "changeme-changeme",
     "session_ttl_minutes": 720
+  },
+  "reasoning": {
+    "effort": "high",
+    "effort_by_model": {
+      "muse-ember-1.1-free": "high"
+    }
   }
 }

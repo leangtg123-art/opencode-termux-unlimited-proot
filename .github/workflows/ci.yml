@@ -1,0 +1,38 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax check
+        run: |
+          bash -n install.sh uninstall.sh diagnose.sh
+          bash -n core/provision-ubuntu.sh tests/test-proot.sh tests/spike-runtime.sh scripts/check-versions.sh
+      - name: Version single-source gate
+        run: bash scripts/check-versions.sh
+      - name: JSON validation
+        run: |
+          python3 -m json.tool config.example.json > /dev/null
+          python3 - <<'PY'
+          import json,re
+          raw=open('opencode.example.jsonc').read()
+          raw=re.sub(r'//.*','',raw); raw=re.sub(r',\s*([}\]])',r'\1',raw)
+          json.loads(raw or '{}')
+          print('opencode.example.jsonc OK')
+          PY
+      - name: Shellcheck
+        run: |
+          if command -v shellcheck >/dev/null 2>&1; then
+            shellcheck -S warning install.sh diagnose.sh core/provision-ubuntu.sh tests/test-proot.sh || true
+          else
+            echo "shellcheck not installed, skipping"
+          fi
+  stub-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stub loader tests (5.3 fd-warning, ELF arch, layout)
+        run: bash tests/stub-loader-test.sh
