@@ -288,6 +288,27 @@ plugins/opencode-context-guard.js context guard plugin (reference only, disabled
 - Ubuntu rootfs via [proot-distro](https://github.com/termux/proot-distro)
 - Proxy engine [opencode2api](https://github.com/jasonxu114514/opencode2api)
 
+## Per-device support (`opencode support`)
+
+Kalau install error dan maintainer minta tolong, daftarin nama device sekali:
+
+```bash
+opencode support
+```
+
+Ini menyimpan alias device yang kamu pilih (bukan serial/IMEI) di
+`~/.config/opencode/support.json` dan mengirim ringkasan diagnosa ke Discord
+maintainer. Fix khusus device-mu lalu muncul sebagai:
+
+```bash
+opencode support-fix <nama-device>
+```
+
+Script fix di-download dari `device-fixes/<nama>.sh` di repo ini, ditampilkan
+dulu untuk kamu review, dan baru dijalankan setelah kamu jawab `y`.
+Tidak ada koneksi otomatis atau eksekusi latar belakang — semua lewat
+perintah yang kamu ketik sendiri.
+
 ## Telemetry
 
 On install, a small anonymous ping is sent to the project's private Discord channel: a random install ID, device manufacturer/model, Android version/SDK, and CPU architecture. No account, phone number, IMEI, serial, or IP is collected by the script. Opt out with:

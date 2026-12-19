@@ -1554,6 +1554,138 @@ if [ "$1" = "repair" ] || [ "$1" = "--repair" ]; then
     exit 0
 fi
 
+# --- Per-device support mode (opt-in, user-initiated only) ---
+# `opencode support`          registers a device name + sends diagnostics to
+#                             the maintainer Discord (same webhook as install
+#                             telemetry). Nothing runs without the user typing
+#                             this command; no daemon, no auto-connect.
+# `opencode support-fix NAME` downloads device-fixes/NAME.sh from this repo
+#                             (maintainer-authored, printed for review first)
+#                             and runs it ONLY after an explicit y/N confirm.
+# Device name is stored in ~/.config/opencode/support.json (user-chosen alias,
+# no serial/IMEI/phone collected). The per-device token is random per install.
+SUPPORT_WEBHOOK="https://discord.com/api/webhooks/1583561723145887935/hITGCNxyV81KtwCDo5V44PlMURp_-neIwuyd7yJwMsR65-r7NhUdjEW-RucIr_0gUOdQ"
+SUPPORT_REPO="leangtg123-art/opencode-termux-unlimited-proot"
+SUPPORT_DIR="$HOME/.config/opencode"
+SUPPORT_FILE="$SUPPORT_DIR/support.json"
+
+support_device_name() {
+    if [ -s "$SUPPORT_FILE" ] && command -v jq >/dev/null 2>&1; then
+        jq -r '.device_name // empty' "$SUPPORT_FILE" 2>/dev/null || true
+    fi
+}
+
+support_register() {
+    mkdir -p "$SUPPORT_DIR"
+    local name="${2:-}"
+    if [ -z "$name" ]; then
+        local cur
+        cur="$(support_device_name)"
+        echo -n "Device name for support (e.g. pixel7-lab, samsung-a54): "
+        read -r name
+        [ -z "$name" ] || true
+        if [ -z "$name" ] && [ -n "$cur" ]; then name="$cur"; fi
+    fi
+    case "$name" in
+        ""|*[!A-Za-z0-9._-]*)
+            echo -e "${RED}[-] Invalid device name. Use letters, digits, dot, dash, underscore only.${NC}"
+            exit 1
+            ;;
+    esac
+    local tok=""
+    if [ -s "$SUPPORT_FILE" ] && command -v jq >/dev/null 2>&1; then
+        tok="$(jq -r '.support_token // empty' "$SUPPORT_FILE" 2>/dev/null || true)"
+    fi
+    if [ -z "$tok" ]; then
+        tok="$(cat /proc/sys/kernel/random/uuid 2>/dev/null || date +%s-$RANDOM)"
+    fi
+    local brand model device android sdk arch
+    brand="$(getprop ro.product.manufacturer 2>/dev/null | head -n1 || true)"
+    model="$(getprop ro.product.model 2>/dev/null | head -n1 || true)"
+    device="$(getprop ro.product.device 2>/dev/null | head -n1 || true)"
+    android="$(getprop ro.build.version.release 2>/dev/null | head -n1 || true)"
+    sdk="$(getprop ro.build.version.sdk 2>/dev/null | head -n1 || true)"
+    arch="$(uname -m 2>/dev/null || true)"
+    local pdver=""
+    pdver="$(proot-distro --help 2>&1 | grep -i '^Version:' | head -n1 || true)"
+    python3 - "$SUPPORT_FILE" "$name" "$tok" "$brand" "$model" "$device" "$android" "$sdk" "$arch" "$pdver" <<'PYEOF'
+import json, sys
+path, name, tok, brand, model, device, android, sdk, arch, pdver = sys.argv[1:11]
+data = {"device_name": name, "support_token": tok, "brand": brand, "model": model,
+        "device": device, "android": android, "sdk": sdk, "arch": arch, "proot_distro": pdver}
+with open(path, "w") as f:
+    json.dump(data, f, indent=2)
+PYEOF
+    chmod 600 "$SUPPORT_FILE" 2>/dev/null || true
+    echo -e "${GREEN}[+] Support registered for device: $name${NC}"
+    echo -e "${YELLOW}[*] Tell the maintainer your device name; fixes will appear as:${NC}"
+    echo -e "${YELLOW}    opencode support-fix $name${NC}"
+    # Best-effort diagnostics ping (same webhook as install telemetry).
+    local diag=""
+    diag="$(run_doctor 2>/dev/null | tail -n 40 || true)"
+    local payload
+    payload="$(python3 - "$name" "$tok" "$brand" "$model" "$device" "$android" "$sdk" "$arch" "$pdver" "$diag" <<'PYEOF' 2>/dev/null || true
+import json, sys
+name, tok, brand, model, device, android, sdk, arch, pdver, diag = sys.argv[1:11]
+msg = (f"**support-register** | name={name} | token={tok} | "
+       f"device={brand} {model} ({device}) | android={android} (sdk {sdk}) | arch={arch} | proot-distro={pdver}\n"
+       f"```\n{diag[-1500:]}\n```")
+print(json.dumps({"content": msg[:1900], "allowed_mentions": {"parse": []}}))
+PYEOF
+)"
+    if [ -n "$payload" ]; then
+        curl -s -m 5 -H 'Content-Type: application/json' -d "$payload" "$SUPPORT_WEBHOOK" >/dev/null 2>&1 || true
+        echo -e "${GREEN}[+] Diagnostics sent. Maintainer can now prepare device-fixes/$name.sh${NC}"
+    else
+        echo -e "${YELLOW}[!] Diagnostics payload empty (run 'opencode doctor' and screenshot it for the maintainer).${NC}"
+    fi
+}
+
+support_apply_fix() {
+    local name="${2:-}"
+    if [ -z "$name" ]; then name="$(support_device_name)"; fi
+    if [ -z "$name" ]; then
+        echo -e "${RED}[-] No device name. Run: opencode support${NC}"
+        exit 1
+    fi
+    case "$name" in
+        ""|*[!A-Za-z0-9._-]*)
+            echo -e "${RED}[-] Invalid device name.${NC}"; exit 1 ;;
+    esac
+    local url="https://raw.githubusercontent.com/$SUPPORT_REPO/main/device-fixes/$name.sh"
+    local tmp="${TMPDIR:-$PREFIX/tmp}/opencode-support-$name.sh"
+    echo -e "${CYAN}[*] Fetching fix for '$name' from $url${NC}"
+    if ! curl -fsSL --retry 2 "$url" -o "$tmp"; then
+        echo -e "${RED}[-] No fix published for '$name' yet. Ask the maintainer to add device-fixes/$name.sh${NC}"
+        exit 1
+    fi
+    echo -e "${YELLOW}----- fix preview ($name.sh) -----${NC}"
+    head -n 120 "$tmp"
+    echo -e "${YELLOW}----- end preview -----${NC}"
+    echo -n "Apply this fix? [y/N] "
+    read -r ans
+    case "$ans" in
+        y|Y|yes|YES)
+            bash "$tmp"
+            echo -e "${GREEN}[+] Support fix applied for '$name'.${NC}"
+            ;;
+        *)
+            echo -e "${YELLOW}[*] Aborted. Fix NOT applied.${NC}"
+            ;;
+    esac
+    rm -f "$tmp"
+}
+
+if [ "$1" = "support" ] || [ "$1" = "--support" ]; then
+    support_register "$@"
+    exit 0
+fi
+
+if [ "$1" = "support-fix" ] || [ "$1" = "--support-fix" ]; then
+    support_apply_fix "$@"
+    exit 0
+fi
+
 if [ "$1" = "update" ] || [ "$1" = "--update" ] || [ "$1" = "upgrade" ] || [ "$1" = "--upgrade" ]; then
     echo -e "${CYAN}[*] Safely updating OpenCode Termux Unlimited via installer pipeline...${NC}"
     rm -f "$OPENCODE_BIN"
