@@ -5,6 +5,20 @@ All notable changes to `opencode-termux-unlimited-proot` will be documented in t
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.4-proot] - 2026-12-19
+
+### Fixed
+
+- **Launcher unbound env vars under `set -u`**: bare `opencode` hit `OPENCODE_MODE: unbound variable`, and Mode 2 hit `OPENROUTER_API_KEY: unbound variable`. Both now use `${VAR:-}` guards. Caught by the new runtime smoke test (not by `bash -n`).
+- **README pinned to stale tag** (`v3.2.2-proot`, which had the unbound bug): install one-liner now points to `main`; `scripts/check-versions.sh` asserts the link and badge.
+
+### Added
+
+- `tests/launcher-smoke-test.sh` — renders the generated launcher and executes real dispatch paths (no-arg, `--update`, `kill`, `doctor`) against stubbed `proot-distro`/`curl`.
+- `tests/engine-staging-test.sh` — runs the real engine install block twice against stubbed `curl`/`tar` (catches the 3.2.0 self-`mv`).
+- `tests/update-resolver-test.sh` — `curl` 403/200 matrix for `resolve_latest_version` (catches the 3.2.1 releases-first bug).
+- `scripts/preflight.sh` — single local gate before tag/push; CI `runtime-tests` job runs the same tests, shellcheck is no longer `|| true`.
+
 ## [3.2.3-proot] - 2026-12-19
 
 ### Fixed

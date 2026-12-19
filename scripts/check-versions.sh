@@ -52,5 +52,21 @@ else
   echo "OK: tests read version dynamically"
 fi
 
+readme="$ROOT/README.md"
+if grep -q 'raw.githubusercontent.com/[^ ]*/main/install.sh' "$readme" 2>/dev/null; then
+  echo "OK: README install link uses main"
+else
+  echo "FAIL: README install link must point to main (latest)"; fail=1
+fi
+if grep -qE 'raw\.githubusercontent\.com/[^ ]+/v[0-9]+\.[0-9]+\.[0-9]+-proot/install\.sh' "$readme" 2>/dev/null; then
+  echo "FAIL: README pins install link to a tag (stale tags ship old bugs)"; fail=1
+fi
+badge_ver="${INSTALLER_VERSION#proot-}"
+if grep -q "version-${badge_ver}--proot" "$readme" 2>/dev/null; then
+  echo "OK: README badge version = $badge_ver"
+else
+  echo "FAIL: README badge version != $badge_ver"; fail=1
+fi
+
 [ "$fail" -eq 0 ] && echo "VERSION CHECK PASSED" || echo "VERSION CHECK FAILED"
 exit "$fail"

@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # Single-source versions (kept in sync with ./VERSION by scripts/check-versions.sh)
-INSTALLER_VERSION="proot-3.2.3"
+INSTALLER_VERSION="proot-3.2.4"
 OPENCODE_CLI_VERSION="1.19.5"
 OPENCODE2API_VER="v1.5.2"
 UPDATE_REPO="leangtg123-art/opencode-termux-unlimited-proot"
@@ -1800,7 +1800,7 @@ start_openrouter_if_needed() {
     if [ -f "$OPENROUTER_CONFIG" ]; then
         api_key=$(jq -r '.default_api_key // empty' "$OPENROUTER_CONFIG" 2>/dev/null)
     fi
-    if [ -z "$api_key" ] && [ -n "$OPENROUTER_API_KEY" ]; then
+    if [ -z "$api_key" ] && [ -n "${OPENROUTER_API_KEY:-}" ]; then
         api_key="$OPENROUTER_API_KEY"
     fi
 
@@ -1993,7 +1993,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-if [ -n "$OPENCODE_MODE" ] && [ -z "$MODE" ]; then
+if [ -n "${OPENCODE_MODE:-}" ] && [ -z "$MODE" ]; then
     MODE="$OPENCODE_MODE"
 fi
 
