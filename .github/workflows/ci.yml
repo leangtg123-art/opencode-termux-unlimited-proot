@@ -12,6 +12,7 @@ jobs:
           bash -n install.sh uninstall.sh diagnose.sh
           bash -n core/provision-ubuntu.sh tests/test-proot.sh tests/spike-runtime.sh scripts/check-versions.sh
           bash -n tests/stub-loader-test.sh tests/launcher-smoke-test.sh tests/engine-staging-test.sh tests/update-resolver-test.sh scripts/preflight.sh
+          bash -n device-fixes/unbound-variable.sh device-fixes/EXAMPLE.sh
       - name: Version single-source gate
         run: bash scripts/check-versions.sh
       - name: JSON validation

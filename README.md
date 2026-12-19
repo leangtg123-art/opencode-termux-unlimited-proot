@@ -199,6 +199,18 @@ The generated config uses each free model's real catalog limits from the local p
 
 ## Troubleshooting
 
+### `opencode` exits immediately with `unbound variable`
+
+Old launchers (`proot-3.2.0`–`proot-3.2.3`) can die on startup with `$1: unbound variable`, `OPENCODE_MODE: unbound variable`, or `OPENROUTER_API_KEY: unbound variable` — `set -u` hit variables that were never guarded. Fixed in `proot-3.2.4`.
+
+The old launcher dies before its update check, so auto-update cannot deliver the fix. One-time reinstall:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/leangtg123-art/opencode-termux-unlimited-proot/main/device-fixes/unbound-variable.sh | bash
+```
+
+Your config/sessions are untouched. After that, bare `opencode` and `opencode doctor` work, and Updatez runs again. If you still see `unbound variable` on 3.2.4+, run `opencode doctor` and paste the bundle to the maintainer.
+
 ### Not enough storage
 
 The rootfs plus binary need ~1.5 GB. Check with `df -h "$HOME"`. Free up space (or move the install) and rerun the installer. A failed provision can leave a partial rootfs; remove it with `proot-distro remove ubuntu` and provision again.

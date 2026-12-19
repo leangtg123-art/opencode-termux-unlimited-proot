@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `tests/engine-staging-test.sh` — runs the real engine install block twice against stubbed `curl`/`tar` (catches the 3.2.0 self-`mv`).
 - `tests/update-resolver-test.sh` — `curl` 403/200 matrix for `resolve_latest_version` (catches the 3.2.1 releases-first bug).
 - `scripts/preflight.sh` — single local gate before tag/push; CI `runtime-tests` job runs the same tests, shellcheck is no longer `|| true`.
+- `device-fixes/unbound-variable.sh` — shareable one-liner (`curl ... | bash`) that reinstalls latest for users stuck on the 3.2.2/3.2.3 unbound-variable crash; README Troubleshooting entry added.
 
 ## [3.2.3-proot] - 2026-12-19
 
