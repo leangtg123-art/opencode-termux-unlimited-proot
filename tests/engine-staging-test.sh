@@ -57,10 +57,10 @@ run_once() {
     local n="$1"
     (
         set -euo pipefail
-        BIN_DIR="$TMP/binout"
-        OPENCODE2API_VER="$ver"
-        ENGINE_URL="https://example.invalid/engine.tar.gz"
-        TMPDIR="$TMP"
+        export BIN_DIR="$TMP/binout"
+        export OPENCODE2API_VER="$ver"
+        export ENGINE_URL="https://example.invalid/engine.tar.gz"
+        export TMPDIR="$TMP"
         # shellcheck source=/dev/null
         . "$TMP/engine-block.sh"
     ) >"$TMP/out.$n" 2>&1
